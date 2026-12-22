@@ -93,7 +93,8 @@ scheme and no trailing slash.
 
 - [ ] `GET https://<api>/api/health` returns `"status":"ok"` with `"provider":"gemini"`.
 - [ ] Frontend loads, health badge shows "API online".
-- [ ] Sample documents appear in the Documents tab; the IT-services file shows "1 flagged passage".
+- [ ] Sample documents appear in the Documents tab; the IT-services file shows flagged passages
+      (2 at the default 300/40 chunking; 1 at 500/60).
 - [ ] Asking "What is the minimum attendance requirement?" returns a cited answer.
 - [ ] Asking an out-of-scope question returns exactly `I couldn't find this in the documents.`
 - [ ] Upload without `X-Admin-Key` returns 401; rapid `/api/ask` calls return 429.

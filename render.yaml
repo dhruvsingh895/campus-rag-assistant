@@ -49,9 +49,9 @@ services:
       - key: TOP_K
         value: "5"
       - key: CHUNK_SIZE_TOKENS
-        value: "500"
+        value: "300"
       - key: CHUNK_OVERLAP_TOKENS
-        value: "60"
+        value: "40"
       # Render terminates TLS and overwrites X-Forwarded-For, so rate limiting can use the real client IP.
       - key: TRUST_PROXY_HEADERS
         value: "true"

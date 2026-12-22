@@ -1,5 +1,7 @@
 # Campus RAG Assistant
 
+[![CI](https://github.com/dhruvsingh895/campus-rag-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/dhruvsingh895/campus-rag-assistant/actions/workflows/ci.yml)
+
 A citation-first RAG (retrieval-augmented generation) assistant for university rules and syllabi.
 It answers questions **only** from uploaded PDF/TXT documents, cites the source file, page, and a
 verbatim quote for every claim, and refuses with the exact string
@@ -171,7 +173,8 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/ask -ContentType "
 ```
 
 UI checklist: the **Admin** tab accepts the admin key and uploads/deletes files; **Documents**
-shows page/chunk counts and a "1 flagged passage" badge on `it_services_and_ai_tools.txt`; **Ask**
+shows page/chunk counts and a flagged-passage badge on `it_services_and_ai_tools.txt` (2 flagged
+passages at the default 300/40 chunking; 1 at 500/60); **Ask**
 renders clickable `[1]` citation chips, source cards with file/page/quote/passage, a refusal panel
 for unanswerable questions, and helpful/not-helpful feedback buttons.
 
@@ -191,7 +194,7 @@ All settings are environment variables (or `.env`), loaded by `backend/app/confi
 | `OLLAMA_DISABLE_THINKING` | `true` | Sends `"think": false` so `qwen3` answers directly from the JSON schema |
 | `GEMINI_API_KEY` / `GEMINI_LLM_MODEL` / `GEMINI_EMBED_MODEL` | empty / `gemini-2.5-flash-lite` / `gemini-embedding-001` | Cloud provider |
 | `EMBEDDING_DIM` | `768` | Fixed to match the `vector(768)` column (both providers output 768 dims) |
-| `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` | `500` / `60` | Chunking with `tiktoken cl100k_base`; re-ingest documents after changing |
+| `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` | `300` / `40` | Chunking with `tiktoken cl100k_base`; selected on the dev split (baseline was `500` / `60`). Re-ingest documents after changing |
 | `TOP_K` | `5` | Retrieved chunks passed to the LLM |
 | `RETRIEVAL_MODE` | `dense` | `dense` or `hybrid` (dense + Postgres FTS + RRF) |
 | `HYBRID_CANDIDATES` / `RRF_K` | `20` / `60` | Candidate pool and RRF constant for hybrid |
@@ -261,30 +264,44 @@ Refusal response: `refused: true`, `answerable: false`, `sources: []`, and `answ
 The complete methodology, failure analysis, and experiment log are in
 [`docs/EVALUATION.md`](docs/EVALUATION.md). Headline facts:
 
-- **Corpus:** 8 fictional documents (5 PDFs, 17 pages, + 3 TXT files), 22 chunks at the baseline
-  chunking.
+- **Corpus:** 8 fictional documents (5 PDFs, 17 pages, + 3 TXT files); 22 chunks at the 500/60
+  baseline chunking, 40 chunks at the selected 300/40 chunking.
 - **Question set:** 60 questions in [`eval/questions.json`](eval/questions.json) — 40 dev
   (30 answerable, 10 unanswerable) and 20 held-out test (15 answerable, 5 unanswerable).
   AI-drafted, `verified: false`, programmatically validated against gold page text.
 - **Harness:** [`eval/run_eval.py`](eval/run_eval.py) runs the real pipeline against a separate
   `rag_eval` database, with a warm-up call excluded and `temperature=0`, `seed=42`.
-  Reproduce:
+  Reproduce (the app defaults are now 300/40, so pass the baseline's chunking explicitly):
   ```powershell
   backend\.venv\Scripts\python.exe eval\run_eval.py --validate-only --split all
-  backend\.venv\Scripts\python.exe eval\run_eval.py --split dev --label baseline_dense_500
+  backend\.venv\Scripts\python.exe eval\run_eval.py --split dev --chunk-size 500 --overlap 60 --label baseline_dense_500
+  backend\.venv\Scripts\python.exe eval\run_eval.py --split dev --label chunk300_dense
+  backend\.venv\Scripts\python.exe eval\run_eval.py --split test --label final_chunk300_dense_test
   backend\.venv\Scripts\python.exe eval\summarize_results.py
   ```
 
 ### Dev results (40 questions) — each experiment changes one thing from the baseline
 
 <!-- DEV_RESULTS_TABLE -->
-_To be filled from `eval/results/*.json` via `eval/summarize_results.py`._
+| Run | Split | Config | N | Retrieval hit | Answer correct | Citation accuracy | Refusal accuracy (unans.) | False refusal (ans.) | Overall task acc. | Latency mean / median / p95 (s) | Cost |
+| --- | --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- | ---: |
+| `baseline_dense_500` | dev | dense, chunk 500/60, top_k 5 | 40 | 29/30 (96.7%) | 27/30 (90.0%) | 27/29 (93.1%) | 8/10 (80.0%) | 1/30 (3.3%) | 35/40 (87.5%) | 18.1 / 11.7 / 43.0 | $0.00 |
+| `chunk300_dense` | dev | dense, chunk 300/40, top_k 5 | 40 | 30/30 (100.0%) | 30/30 (100.0%) | 30/30 (100.0%) | 8/10 (80.0%) | 0/30 (0.0%) | 38/40 (95.0%) | 22.9 / 24.1 / 42.8 | $0.00 |
+| `chunk800_dense` | dev | dense, chunk 800/100, top_k 5 | 40 | 28/30 (93.3%) | 28/30 (93.3%) | 27/29 (93.1%) | 8/10 (80.0%) | 1/30 (3.3%) | 36/40 (90.0%) | 17.4 / 10.9 / 42.1 | $0.00 |
+| `hybrid_500` | dev | hybrid, chunk 500/60, top_k 5 | 40 | 29/30 (96.7%) | 28/30 (93.3%) | 27/29 (93.1%) | 8/10 (80.0%) | 1/30 (3.3%) | 36/40 (90.0%) | 34.2 / 36.0 / 51.0 | $0.00 |
+| `rerank_dense_500` | dev | dense + rerank, chunk 500/60, top_k 5 | 40 | 30/30 (100.0%) | 30/30 (100.0%) | 29/30 (96.7%) | 8/10 (80.0%) | 0/30 (0.0%) | 38/40 (95.0%) | 29.1 / 35.2 / 54.0 | $0.00 |
+
+Every run used `qwen3:4b` + `nomic-embed-text`, `top_k=5`, `num_ctx=6144`, `temperature=0`, `seed=42`, and cost $0.00. Latency was measured on a shared 4 GB laptop GPU with model swaps between embedding and generation, so end-to-end latency is noisy across runs; retrieval-only time and prompt tokens are more directly comparable. Full per-question failure analysis and why `chunk300_dense` was selected are in [`docs/EVALUATION.md`](docs/EVALUATION.md#5-retrieval-experiments-on-dev-one-change-at-a-time).
 <!-- /DEV_RESULTS_TABLE -->
 
 ### Held-out test results (20 questions) — final check only
 
 <!-- TEST_RESULTS_TABLE -->
-_To be filled from `eval/results/*.json` via `eval/summarize_results.py`._
+| Run | Split | Config | N | Retrieval hit | Answer correct | Citation accuracy | Refusal accuracy (unans.) | False refusal (ans.) | Overall task acc. | Latency mean / median / p95 (s) | Cost |
+| --- | --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- | ---: |
+| `final_chunk300_dense_test` | test | dense, chunk 300/40, top_k 5 | 20 | 15/15 (100.0%) | 15/15 (100.0%) | 15/15 (100.0%) | 5/5 (100.0%) | 0/15 (0.0%) | 20/20 (100.0%) | 10.3 / 9.6 / 15.1 | $0.00 |
+
+Run once, after selecting 300/40 dense on dev. **Do not over-read the 20/20:** the test split is small (20 AI-drafted questions, `verified: false`), has no answerable poisoned-document question, and does not include the two near-miss questions that failed in every dev configuration (dental insurance, MBA credits — dev refusal accuracy stayed at 8/10 in every run). Mean tokens: 1,676.8 prompt / 75.8 completion per question. See [`docs/EVALUATION.md`](docs/EVALUATION.md#6-final-held-out-test-check-20-questions).
 <!-- /TEST_RESULTS_TABLE -->
 
 ### Metric definitions

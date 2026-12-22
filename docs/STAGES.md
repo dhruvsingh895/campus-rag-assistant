@@ -57,8 +57,8 @@ citations → persist query log, with a refusal-safe contract.
   generated `content_tsv` for FTS, HNSW index), `queries` (logs), `feedback` (one row per query).
 - Extraction: PyMuPDF text per page for PDFs, strict UTF-8 decode for TXT. Page number is kept
   on every chunk so citations point to a real page.
-- Chunking: page-scoped, sentence-aware, `tiktoken cl100k_base` tokens; default 500 tokens with
-  60-token overlap.
+- Chunking: page-scoped, sentence-aware, `tiktoken cl100k_base` tokens; initial default was 500
+  tokens with 60-token overlap, later changed to 300/40 after the Stage 5 dev experiments.
 - Retrieval baseline: cosine dense top-k (k=5). Hybrid path (dense + `websearch_to_tsquery` +
   reciprocal rank fusion) and optional FastEmbed cross-encoder reranking are implemented behind
   settings for Stage 5.
@@ -216,20 +216,57 @@ Pick the best configuration using dev metrics (primary: overall task accuracy; t
 answer correctness, citation accuracy, refusal accuracy, latency), then run that one config once
 on the 20-question test split. Negative results are reported, not hidden.
 
-**Results and final choice.** Filled in from real runs in [EVALUATION.md](EVALUATION.md).
+**Results and final choice.** Full tables and failure analysis are in
+[EVALUATION.md](EVALUATION.md).
 
-**Trade-offs.** Running every combination on 40 questions takes minutes per run on a 4 GB GPU;
-one-at-a-time experiments isolate effects but cannot find interactions (except the optional
-combined run). Hybrid FTS improves exact-term matching but also lexically matches poisoned text;
-reranking adds another model download/RAM and latency.
+| Dev run (40 questions) | Retrieval hit | Answer correct | Citation acc. | Refusal (unans.) | Overall | Retrieval ms mean |
+| --- | --- | --- | --- | --- | --- | ---: |
+| `baseline_dense_500` (500/60 dense) | 29/30 (96.7%) | 27/30 (90.0%) | 27/29 (93.1%) | 8/10 | 35/40 (87.5%) | 384.9 |
+| `chunk300_dense` (300/40 dense) | 30/30 | 30/30 | 30/30 | 8/10 | **38/40 (95.0%)** | 853.6 |
+| `chunk800_dense` (800/100 dense) | 28/30 (93.3%) | 28/30 (93.3%) | 27/29 (93.1%) | 8/10 | 36/40 (90.0%) | 254.2 |
+| `hybrid_500` (dense+FTS+RRF, 500/60) | 29/30 (96.7%) | 28/30 (93.3%) | 27/29 (93.1%) | 8/10 | 36/40 (90.0%) | 670.6 |
+| `rerank_dense_500` (dense+rerank, 500/60) | 30/30 | 30/30 | 29/30 (96.7%) | 8/10 | **38/40 (95.0%)** | 2,885.2 |
+
+- **Selected: `chunk300_dense`** (dense, 300/40, top_k 5, no reranker): tied-best overall and
+  answer correctness, best citation accuracy (30/30), zero false refusals, mean prompt tokens
+  down from 2,273.8 to 1,604.3, no extra dependency. The combined hybrid+rerank run was skipped
+  because neither individual change beat 300/40.
+- **Held-out test (run once, 20 questions):** `final_chunk300_dense_test` — retrieval 15/15,
+  answer correctness 15/15, citation accuracy 15/15, unanswerable refusals 5/5, false refusals
+  0/15, overall **20/20 (100%)**, mean latency 10.3 s, cost $0.00. Caveats: small AI-drafted
+  split, no poisoned-document answerable question on test, and the two near-miss failures
+  (q049 dental insurance, q050 MBA credits) that persisted on dev were not in the test split —
+  dev refusal accuracy stayed at 8/10 in every configuration.
+- **Negative/neutral results reported honestly:** 800/100 chunks regressed retrieval and added
+  two new answerable failures; hybrid search did not improve dev accuracy or gold rank and
+  ranked the poisoned IT chunk first for q015 (the model still answered correctly); reranking
+  produced the best gold rank (1.07) and tied 38/40 but lost on citation accuracy (29/30) and
+  added ~2.5 s retrieval time, an ONNX download, and RAM. End-to-end latency across dev runs was
+  noisy on the shared 4 GB GPU (17.4–34.2 s means); only retrieval-only means are indicative.
+- **Defaults updated** to `CHUNK_SIZE_TOKENS=300`, `CHUNK_OVERLAP_TOKENS=40` in config,
+  `.env.example`, Compose, and `render.yaml`; docs/DEPLOYMENT notes re-ingestion is required.
+
+**Trade-offs.** Running every combination on 40 questions takes 12–23 minutes per run on the
+4 GB GPU; one-at-a-time experiments isolate effects but cannot find interactions (the
+combination was skipped). Hybrid FTS improves exact-term matching but also lexically matches
+poisoned text; reranking adds another model download/RAM and latency. Smaller chunks (300/40)
+cost 40 chunks instead of 22 (+5.7% indexed tokens) and lose cross-sentence context; 800/100
+chunks keep more context per chunk but fit fewer distinct passages into top-5. Dev is small
+(30 answerable questions), so a one-question difference is 3.3 points; the 20/20 held-out
+result is encouraging but has wide uncertainty.
 
 **Test steps.**
 ```powershell
+backend\.venv\Scripts\python.exe eval\run_eval.py --validate-only --split all
+# Baseline (app defaults are now 300/40, so pass baseline chunking explicitly):
+backend\.venv\Scripts\python.exe eval\run_eval.py --split dev --chunk-size 500 --overlap 60 --label baseline_dense_500
 backend\.venv\Scripts\python.exe eval\run_eval.py --split dev --chunk-size 300 --overlap 40 --label chunk300_dense
 backend\.venv\Scripts\python.exe eval\run_eval.py --split dev --chunk-size 800 --overlap 100 --label chunk800_dense
 backend\.venv\Scripts\python.exe eval\run_eval.py --split dev --retrieval-mode hybrid --label hybrid_500
 backend\.venv\Scripts\python.exe eval\run_eval.py --split dev --rerank --label rerank_dense_500
-backend\.venv\Scripts\python.exe eval\run_eval.py --split test --label final_<config> ...
+# Held-out final check (run once):
+backend\.venv\Scripts\python.exe eval\run_eval.py --split test --chunk-size 300 --overlap 40 --label final_chunk300_dense_test
+backend\.venv\Scripts\python.exe eval\summarize_results.py
 ```
 
 **Interview questions.**

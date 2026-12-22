@@ -7,11 +7,12 @@ never truncated.
 
 Examples (run from the repository root):
     backend/.venv/Scripts/python.exe eval/run_eval.py --validate-only
-    backend/.venv/Scripts/python.exe eval/run_eval.py --split dev --label baseline_dense_500
-    backend/.venv/Scripts/python.exe eval/run_eval.py --split dev --label hybrid_500 \
-        --retrieval-mode hybrid
-    backend/.venv/Scripts/python.exe eval/run_eval.py --split test --label final_dense_500 \
-        --chunk-size 500 --overlap 60
+    backend/.venv/Scripts/python.exe eval/run_eval.py --split dev --chunk-size 500 --overlap 60 \
+        --label baseline_dense_500
+    backend/.venv/Scripts/python.exe eval/run_eval.py --split dev --retrieval-mode hybrid \
+        --label hybrid_500
+    # App defaults are 300/40 (selected on dev), so the selected config needs no overrides:
+    backend/.venv/Scripts/python.exe eval/run_eval.py --split test --label final_chunk300_dense_test
 """
 
 from __future__ import annotations

@@ -42,8 +42,9 @@ class Settings(BaseSettings):
     embedding_dim: int = 768
 
     # Retrieval / generation
-    chunk_size_tokens: int = 500
-    chunk_overlap_tokens: int = 60
+    # 300/40 was selected on the dev evaluation split (see docs/EVALUATION.md).
+    chunk_size_tokens: int = 300
+    chunk_overlap_tokens: int = 40
     top_k: int = 5
     retrieval_mode: Literal["dense", "hybrid"] = "dense"
     hybrid_candidates: int = 20
