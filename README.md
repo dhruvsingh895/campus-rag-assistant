@@ -431,7 +431,7 @@ failure honestly rather than filtering it out. See `docs/EVALUATION.md`.
 │   ├── questions.json       # 60 questions (dev 40 / test 20), verified=false
 │   ├── run_eval.py          # evaluation harness
 │   ├── summarize_results.py # Markdown tables from saved JSON
-│   └── results/             # real run outputs (JSON) + console logs
+│   └── results/             # raw run results as JSON (console logs are generated locally and gitignored)
 ├── sample_docs/             # generated fictional Northbridge University corpus
 ├── scripts/
 │   ├── build_sample_docs.py # regenerates sample PDFs/TXT
