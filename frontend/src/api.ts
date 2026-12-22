@@ -1,0 +1,116 @@
+import type {
+  AskResponse,
+  DocumentItem,
+  FeedbackPayload,
+  FeedbackResponse,
+  Health,
+} from './types';
+
+/** Optional absolute API origin for split deployments (e.g. Vercel + Render). Empty = same origin. */
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function fallbackMessage(status: number): string {
+  if (status === 401 || status === 403) return 'The admin key is missing or incorrect.';
+  if (status === 404) return 'The requested item was not found.';
+  if (status === 413) return 'The file is too large for the server to accept.';
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.';
+  if (status === 503) return 'The service is temporarily unavailable. Please try again shortly.';
+  if (status >= 500) return 'The server hit an unexpected error. Please try again.';
+  return `Request failed with status ${status}.`;
+}
+
+/** Pull a human-readable message out of FastAPI's error payloads. */
+export function extractErrorMessage(payload: unknown, status: number): string {
+  if (payload && typeof payload === 'object' && 'detail' in payload) {
+    const detail = (payload as { detail?: unknown }).detail;
+    if (typeof detail === 'string' && detail.trim()) return detail;
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) =>
+          item && typeof item === 'object' && 'msg' in item ? String((item as { msg: unknown }).msg) : '',
+        )
+        .filter(Boolean);
+      if (messages.length) return messages.join(' ');
+    }
+  }
+  return fallbackMessage(status);
+}
+
+export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, init);
+  } catch {
+    throw new ApiError(0, 'Could not reach the server. Check that the API is running and try again.');
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const raw = await response.text();
+  let payload: unknown = null;
+  if (raw) {
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      payload = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw new ApiError(response.status, extractErrorMessage(payload, response.status));
+  }
+  return payload as T;
+}
+
+export function getHealth(): Promise<Health> {
+  return apiRequest<Health>('/api/health');
+}
+
+export function listDocuments(): Promise<DocumentItem[]> {
+  return apiRequest<DocumentItem[]>('/api/documents');
+}
+
+export function askQuestion(question: string): Promise<AskResponse> {
+  return apiRequest<AskResponse>('/api/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  });
+}
+
+export function submitFeedback(payload: FeedbackPayload): Promise<FeedbackResponse> {
+  return apiRequest<FeedbackResponse>('/api/feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function uploadDocument(file: File, adminKey: string): Promise<DocumentItem> {
+  const form = new FormData();
+  form.append('file', file);
+  return apiRequest<DocumentItem>('/api/documents', {
+    method: 'POST',
+    headers: { 'X-Admin-Key': adminKey },
+    body: form,
+  });
+}
+
+export function deleteDocument(documentId: string, adminKey: string): Promise<void> {
+  return apiRequest<void>(`/api/documents/${encodeURIComponent(documentId)}`, {
+    method: 'DELETE',
+    headers: { 'X-Admin-Key': adminKey },
+  });
+}

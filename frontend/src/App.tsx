@@ -1,0 +1,123 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getHealth, listDocuments } from './api';
+import { AdminView } from './components/AdminView';
+import { AskView } from './components/AskView';
+import { DocumentsView } from './components/DocumentsView';
+import { HealthBadge } from './components/HealthBadge';
+import type { DocumentItem, Health } from './types';
+
+type Tab = 'ask' | 'documents' | 'admin';
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>('ask');
+  const [health, setHealth] = useState<Health | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [docsLoading, setDocsLoading] = useState(true);
+  const [docsError, setDocsError] = useState<string | null>(null);
+
+  const loadHealth = useCallback(async () => {
+    try {
+      const result = await getHealth();
+      setHealth(result);
+      setHealthError(null);
+    } catch (error) {
+      setHealth(null);
+      setHealthError(error instanceof Error ? error.message : 'Backend unreachable');
+    }
+  }, []);
+
+  const loadDocuments = useCallback(async () => {
+    setDocsLoading(true);
+    try {
+      const result = await listDocuments();
+      setDocuments(result);
+      setDocsError(null);
+    } catch (error) {
+      setDocsError(error instanceof Error ? error.message : 'Could not load documents.');
+    } finally {
+      setDocsLoading(false);
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([loadHealth(), loadDocuments()]);
+  }, [loadHealth, loadDocuments]);
+
+  useEffect(() => {
+    void refreshAll();
+  }, [refreshAll]);
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="topbar__inner">
+          <div className="brand">
+            <span className="brand__mark" aria-hidden="true">
+              §
+            </span>
+            <div>
+              <h1 className="brand__title">Campus RAG Assistant</h1>
+              <p className="brand__subtitle">Citation-first answers from university rules &amp; syllabi</p>
+            </div>
+          </div>
+          <HealthBadge health={health} error={healthError} />
+        </div>
+        <nav className="tabs" aria-label="Sections">
+          <div className="tabs__inner" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'ask'}
+              className={`tab${tab === 'ask' ? ' tab--active' : ''}`}
+              onClick={() => setTab('ask')}
+            >
+              Ask
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'documents'}
+              className={`tab${tab === 'documents' ? ' tab--active' : ''}`}
+              onClick={() => {
+                setTab('documents');
+                void loadDocuments();
+              }}
+            >
+              Documents <span className="tab__count">{documents.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'admin'}
+              className={`tab${tab === 'admin' ? ' tab--active' : ''}`}
+              onClick={() => setTab('admin')}
+            >
+              Admin
+            </button>
+          </div>
+        </nav>
+      </header>
+
+      <main className="main">
+        {tab === 'ask' && <AskView documentCount={health?.documents ?? documents.length} />}
+        {tab === 'documents' && (
+          <DocumentsView
+            documents={documents}
+            loading={docsLoading}
+            error={docsError}
+            onRefresh={() => void refreshAll()}
+          />
+        )}
+        {tab === 'admin' && <AdminView documents={documents} onChanged={refreshAll} />}
+      </main>
+
+      <footer className="footer">
+        <p>
+          Answers are grounded only in the uploaded documents and refuse when the answer is missing.
+          The bundled sample corpus describes the fictional Northbridge University.
+        </p>
+      </footer>
+    </div>
+  );
+}
