@@ -74,7 +74,14 @@ def ask(
     provider: AIProvider = Depends(get_ai_provider),
     reranker: Reranker | None = Depends(get_optional_reranker),
 ) -> AskResponse:
-    outcome = answer_question(db, provider, payload.question, settings, reranker=reranker)
+    outcome = answer_question(
+        db,
+        provider,
+        payload.question,
+        settings,
+        reranker=reranker,
+        document_id=payload.document_id,
+    )
     sources = [
         SourceItem(
             index=source.index,

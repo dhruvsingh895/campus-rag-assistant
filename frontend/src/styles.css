@@ -400,6 +400,148 @@ code {
 
 /* ---------- ask view ---------- */
 
+.file-scope {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 16px 18px;
+  margin-bottom: 18px;
+}
+
+.file-scope--local {
+  background: #f8fbff;
+  border-color: #cfe0f5;
+}
+
+.file-scope__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.file-scope__header h3 {
+  margin: 0 0 3px;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.file-scope__header p {
+  margin: 0;
+  max-width: 68ch;
+}
+
+.file-scope__scope {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  flex: 0 1 300px;
+}
+
+.file-scope__scope label,
+.file-scope__label {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--ink-soft);
+}
+
+.file-scope__scope select,
+.file-scope__upload input[type='password'] {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  background: #fff;
+  font-size: 0.86rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.file-scope__upload {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.file-scope__upload input[type='file'] {
+  font-size: 0.82rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.file-scope__upload input[type='password'] {
+  flex: 0 1 170px;
+}
+
+.file-scope__hint {
+  margin: 10px 0 0;
+}
+
+.local-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 1px solid #cfe0f5;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.local-file__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.local-file__info strong {
+  overflow-wrap: anywhere;
+  font-size: 0.92rem;
+}
+
+.local-file__info span {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.scope-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin: 10px 0 0;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-size: 0.84rem;
+}
+
+.tag--browser {
+  background: #eef6ff;
+  color: #1f4b7a;
+  border: 1px solid #c7ddf6;
+  letter-spacing: 0;
+  font-weight: 600;
+  font-size: 0.72rem;
+  margin-top: 0;
+  white-space: nowrap;
+}
+
+.recorded-badge--local {
+  color: #0b5a54;
+  background: var(--accent-soft);
+  border-color: #b7dfd8;
+}
+
 .intro {
   background: var(--card);
   border: 1px solid var(--line);
@@ -1078,6 +1220,18 @@ code {
 
   .demo-banner__inner {
     padding: 10px 16px;
+  }
+
+  .file-scope {
+    padding: 14px;
+  }
+
+  .file-scope__upload .btn {
+    width: 100%;
+  }
+
+  .file-scope__upload input[type='password'] {
+    flex: 1 1 100%;
   }
 
   .main {

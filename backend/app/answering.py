@@ -196,12 +196,20 @@ def answer_question(
     settings: Settings,
     *,
     reranker: Reranker | None = None,
+    document_id: UUID | None = None,
     log_query: bool = True,
 ) -> AnswerOutcome:
     """Retrieve, generate, validate citations, and persist a query log row."""
     started = time.perf_counter()
 
-    retrieval_result = retrieve(db, provider, question, settings, reranker=reranker)
+    retrieval_result = retrieve(
+        db,
+        provider,
+        question,
+        settings,
+        reranker=reranker,
+        document_id=document_id,
+    )
     chunks = retrieval_result.chunks
     retrieval_ms = round((time.perf_counter() - started) * 1000)
 

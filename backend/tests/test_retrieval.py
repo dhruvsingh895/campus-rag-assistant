@@ -5,6 +5,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
 from app.config import get_settings
 from app.db import SessionLocal
@@ -115,6 +116,49 @@ def test_keyword_search_matches_rare_token(fake_provider) -> None:
     assert results[0].filename == "library.txt"
     assert results[0].keyword_score is None  # RAW SQL alias maps to `score`
     assert results[0].score >= 0
+
+
+def test_dense_and_keyword_search_can_scope_to_one_document(fake_provider) -> None:
+    from app.models import Document
+
+    _ingest_two_docs(fake_provider)
+    with SessionLocal() as db:
+        policy_doc = db.scalar(select(Document).where(Document.filename == "policy.txt"))
+        library_doc = db.scalar(select(Document).where(Document.filename == "library.txt"))
+        assert policy_doc is not None and library_doc is not None
+
+        # Unscoped dense search prefers the attendance policy; scoping to the library excludes it.
+        query_vector = fake_provider.embed(
+            ["Students must attend at least 80% of scheduled classes."], task="query"
+        ).vectors[0]
+        assert dense_search(db, query_vector, limit=5)[0].filename == "policy.txt"
+        scoped_dense = dense_search(db, query_vector, limit=5, document_id=library_doc.id)
+        assert scoped_dense
+        assert {chunk.filename for chunk in scoped_dense} == {"library.txt"}
+
+        # Keyword search is filtered both ways.
+        assert keyword_search(db, "NB-LIB-7", limit=5, document_id=policy_doc.id) == []
+        scoped_keyword = keyword_search(db, "NB-LIB-7", limit=5, document_id=library_doc.id)
+        assert [chunk.filename for chunk in scoped_keyword] == ["library.txt"]
+
+
+def test_retrieve_scopes_to_uploaded_document(fake_provider) -> None:
+    from app.models import Document
+
+    _ingest_two_docs(fake_provider)
+    settings = get_settings()
+    with SessionLocal() as db:
+        library_doc = db.scalar(select(Document).where(Document.filename == "library.txt"))
+        assert library_doc is not None
+        result = retrieve(
+            db,
+            fake_provider,
+            "Students must attend at least 80% of scheduled classes.",
+            settings,
+            document_id=library_doc.id,
+        )
+    assert result.chunks
+    assert {chunk.filename for chunk in result.chunks} == {"library.txt"}
 
 
 def test_keyword_search_with_stopwords_only_returns_nothing(fake_provider) -> None:

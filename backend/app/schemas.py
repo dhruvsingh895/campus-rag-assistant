@@ -10,6 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=1000)
+    document_id: UUID | None = Field(
+        default=None,
+        description="Optional document to restrict retrieval to (e.g. a file just uploaded from Ask)",
+    )
 
     @field_validator("question")
     @classmethod

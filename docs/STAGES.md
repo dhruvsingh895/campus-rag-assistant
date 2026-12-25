@@ -124,7 +124,7 @@ in documents; admin operations are protected.
 **Test steps.**
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -m pytest -q            # 149 tests
+.\.venv\Scripts\python.exe -m pytest -q            # 154 tests
 .\.venv\Scripts\ruff.exe check app tests           # lint
 ```
 Manual: start the API, upload `sample_docs/library_services.txt` with and without
@@ -323,8 +323,8 @@ npm run dev       # http://localhost:5173 with /api proxied to 127.0.0.1:8000
 
 **Plan.**
 - Backend: pytest against a real pgvector Postgres (`rag_test` database) with a fake AI provider
-  only; 149 tests, 94% line coverage excluding `app/main.py`; ruff (E,F,I,B,UP).
-- Frontend: Vitest + Testing Library (15 tests), strict TypeScript typecheck, production build.
+  only; 154 tests, 94% line coverage excluding `app/main.py`; ruff (E,F,I,B,UP).
+- Frontend: Vitest + Testing Library (31 tests), strict TypeScript typecheck, production build.
 - GitHub Actions `.github/workflows/ci.yml`: three jobs — backend (service container
   `pgvector/pgvector:pg17`, ruff, pytest with coverage, evaluation-set validation), frontend
   (npm ci, typecheck, test, build), docker-build (builds both Dockerfiles after tests pass).

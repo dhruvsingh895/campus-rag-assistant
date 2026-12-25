@@ -1,4 +1,5 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { readStoredAdminKey, storeAdminKey } from '../adminKey';
 import { DEMO_MODE, deleteDocument, uploadDocument } from '../api';
 import { documentKind, formatBytes } from '../format';
 import type { DocumentItem } from '../types';
@@ -6,25 +7,6 @@ import type { DocumentItem } from '../types';
 interface AdminViewProps {
   documents: DocumentItem[];
   onChanged: () => Promise<void> | void;
-}
-
-const STORAGE_KEY = 'campus-rag-admin-key';
-
-function readStoredKey(): string {
-  try {
-    return window.sessionStorage.getItem(STORAGE_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function storeKey(value: string) {
-  try {
-    if (value) window.sessionStorage.setItem(STORAGE_KEY, value);
-    else window.sessionStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // sessionStorage can be disabled; the key still works for this page view.
-  }
 }
 
 export function AdminView(props: AdminViewProps) {
@@ -45,17 +27,19 @@ function DemoAdminView({ documents }: { documents: DocumentItem[] }) {
         shows a snapshot of the {documents.length} sample documents.
       </p>
       <p className="muted">
-        To upload or delete PDF/TXT files, run the full stack locally with the{' '}
-        <code>X-Admin-Key</code> header, or deploy the backend and set{' '}
-        <code>VITE_API_BASE_URL</code> for a live frontend build. See the repository README and{' '}
-        <code>docs/DEPLOYMENT.md</code>.
+        To ask questions about your own PDF or TXT on this static page, use the{' '}
+        <strong>Ask about your own file</strong> box on the <strong>Ask</strong> tab: it parses and
+        searches the file only in your browser (extractive preview, no LLM). To upload files to the
+        shared live index, run the full stack locally with the <code>X-Admin-Key</code> header, or
+        deploy the backend and set <code>VITE_API_BASE_URL</code> for a live frontend build. See the
+        repository README and <code>docs/DEPLOYMENT.md</code>.
       </p>
     </section>
   );
 }
 
 function LiveAdminView({ documents, onChanged }: AdminViewProps) {
-  const [adminKey, setAdminKey] = useState(readStoredKey);
+  const [adminKey, setAdminKey] = useState(readStoredAdminKey);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -66,7 +50,7 @@ function LiveAdminView({ documents, onChanged }: AdminViewProps) {
   function handleKeyChange(event: ChangeEvent<HTMLInputElement>) {
     const value = event.target.value;
     setAdminKey(value);
-    storeKey(value);
+    storeAdminKey(value);
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {

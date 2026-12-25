@@ -146,6 +146,61 @@ def test_ask_supports_two_citations_in_one_answer(client, fake_provider) -> None
 # --------------------------------------------------------------------------- refusals
 
 
+def test_ask_can_be_scoped_to_one_uploaded_document(client, fake_provider) -> None:
+    _upload_corpus(client)
+    documents = client.get("/api/documents").json()
+    library = next(doc for doc in documents if doc["filename"] == "library.txt")
+
+    seen: dict[str, str] = {}
+
+    def builder(system_prompt: str, user_prompt: str) -> str:
+        seen["prompt"] = user_prompt
+        return (
+            '{"answerable": true, "answer": "Students may borrow up to five books for fourteen '
+            'days [1].", "citations": [{"source": 1, '
+            '"quote": "Students may borrow up to five books for fourteen days."}]}'
+        )
+
+    fake_provider.response_builder = builder
+    response = client.post(
+        "/api/ask",
+        json={"question": "How many books can I borrow?", "document_id": library["id"]},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["answerable"] is True and body["refused"] is False
+    assert "Library Services" in seen["prompt"]
+    assert "80% of scheduled classes" not in seen["prompt"]
+    assert [source["filename"] for source in body["sources"]] == ["library.txt"]
+    assert body["sources"][0]["page"] == 1
+    assert body["sources"][0]["quote"] == "Students may borrow up to five books for fourteen days."
+
+
+def test_ask_scoped_to_unknown_document_refuses_without_calling_model(client, fake_provider) -> None:
+    _upload_corpus(client)
+    response = client.post(
+        "/api/ask",
+        json={
+            "question": "What is the attendance requirement?",
+            "document_id": "00000000-0000-0000-0000-000000000000",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["refused"] is True and body["answerable"] is False
+    assert body["answer"] == REFUSAL_TEXT
+    assert body["sources"] == []
+    assert fake_provider.generate_calls == []
+
+
+def test_ask_rejects_invalid_document_id(client) -> None:
+    response = client.post(
+        "/api/ask",
+        json={"question": "What is the attendance requirement?", "document_id": "not-a-uuid"},
+    )
+    assert response.status_code == 422
+
+
 def test_ask_unanswerable_returns_exact_refusal(client, fake_provider) -> None:
     _upload_corpus(client)
     response = _ask(client, "What is the parking permit fee?")

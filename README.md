@@ -19,7 +19,9 @@ reproducible evaluation harness with real measured results.
 > - The full stack runs locally for $0 and has been exercised end-to-end (API, UI, evaluation).
 > - **The public GitHub Pages URL is a static showcase, not a live backend.** It is built with
 >   `VITE_DEMO_MODE=true` and replays real recorded answers, citations, and refusals from the local
->   Ollama run; live questions, uploads, deletes, and feedback are disabled with visible notices.
+>   Ollama run; live questions about the shared corpus, server-side uploads, deletes, and feedback
+>   are disabled with visible notices. It also offers a **browser-only extractive preview** for a
+>   PDF/TXT you choose locally (keyword search + verbatim quotes, no LLM, no network requests).
 >   **No live hosted backend exists yet** — the build environment had no hosting credentials or
 >   Gemini API key. [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and [`render.yaml`](render.yaml)
 >   prepare the hosted path; the hosted provider (Gemini) is unit-tested with mocks only and has
@@ -40,6 +42,11 @@ reproducible evaluation harness with real measured results.
   full retrieved passage.
 - **Safe refusal** — out-of-scope, near-miss ("not in the documents"), and prompt-injection
   questions are refused instead of guessed.
+- **Upload and ask about a file** — in the live app, upload a PDF/TXT directly from the **Ask** tab
+  with the admin key and questions are automatically scoped to that document via
+  `POST /api/ask {question, document_id}`; the scope selector can also focus on any indexed file.
+  On the static GitHub Pages demo, a PDF/TXT can be loaded locally and searched entirely in the
+  browser as a clearly labeled extractive preview (no LLM, no upload).
 - **Document management** — admins upload/delete PDF and TXT files with an `X-Admin-Key` header;
   everyone can see the indexed document list. Duplicate uploads (SHA-256) return 409.
 - **Abuse resistance** — extension/MIME/magic-byte/UTF-8/control-character/size/page-count checks,
@@ -66,10 +73,19 @@ The public link is a deliberately read-only GitHub Pages build of the real React
   (four cited answers plus one recorded refusal); six more recorded questions are available if typed
   exactly. Every answer card is tagged `recorded` and keeps the original filename, page, verbatim
   quote, full chunk passage, retrieval score, latency, and token counts.
+- **Ask about your own file (browser-only)** — the Ask tab accepts a local PDF or TXT (up to
+  10 MB / 200 PDF pages). [`frontend/src/localDocumentQa.ts`](frontend/src/localDocumentQa.ts)
+  extracts page text with `pdfjs-dist` in the browser, splits it into page-scoped passages, ranks
+  them with a small BM25-style keyword scorer, and answers with verbatim quoted sentences plus a
+  page citation (or the exact refusal string when nothing matches). Answers are tagged
+  `browser preview` and labeled "Browser-only · extractive"; no LLM is called, no network request
+  is made, and the file never leaves the browser tab. Prompt-injection-like passages are skipped
+  and counted. This is a transparent keyword preview, not the Ollama RAG pipeline.
 - **Honest static limits** — there is no backend, database, LLM, or API key in the browser. Any
-  other typed question shows a blue "Static demo — live questions are disabled" notice, not the
-  document-grounded refusal state. Documents shows the 8-document / 40-chunk snapshot (with 2
-  flagged passages on the IT-services file); Admin and feedback are visibly disabled.
+  other typed question without a local file shows a blue "Static demo — live questions are
+  disabled" notice, not the document-grounded refusal state. Documents shows the 8-document /
+  40-chunk snapshot (with 2 flagged passages on the IT-services file); server-side Admin
+  upload/delete and feedback are visibly disabled.
 - **Generated from real results** — [`frontend/src/demoData.generated.ts`](frontend/src/demoData.generated.ts)
   is produced by [`scripts/build_demo_data.py`](scripts/build_demo_data.py) from the saved eval
   results. The script re-chunks `sample_docs/` with the backend's own chunker and fails if a quoted
@@ -250,7 +266,7 @@ documents (embeddings are stored per chunk). Vectors from different providers ar
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | — | Status, DB check, document count, provider/model/retrieval info |
 | `GET` | `/api/documents` | — | List indexed documents (metadata, page/chunk/flagged counts) |
-| `POST` | `/api/ask` | rate limited | Ask a question; returns answer, refusal flag, sources, timing, token usage |
+| `POST` | `/api/ask` | rate limited | Ask a question (`{question, document_id?}`); optional `document_id` restricts retrieval to one indexed document; returns answer, refusal flag, sources, timing, token usage |
 | `POST` | `/api/feedback` | rate limited | Upsert feedback `{query_id, helpful, comment?}`; 201 create, 200 update, 404 unknown query |
 | `POST` | `/api/documents` | `X-Admin-Key` | Upload and synchronously index a `.pdf` or `.txt` (multipart field `file`); 201 or 409 duplicate |
 | `DELETE` | `/api/documents/{id}` | `X-Admin-Key` | Delete a document, its chunks (cascade) and stored file; 204 |
@@ -354,21 +370,23 @@ Run once, after selecting 300/40 dense on dev. **Do not over-read the 20/20:** t
 ## Testing and CI
 
 ```powershell
-# Backend (from backend/): lint + 149 tests against real pgvector Postgres
+# Backend (from backend/): lint + 154 tests against real pgvector Postgres
 .\.venv\Scripts\ruff.exe check app tests
 .\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing
 
-# Frontend (from frontend/): strict typecheck + 22 tests + production build
+# Frontend (from frontend/): strict typecheck + 31 tests + production build
 npm run typecheck
 npm test
 npm run build
 ```
 
 - Backend tests use the real PostgreSQL/pgvector database (`rag_test`, created on demand) and fake
-  only the AI provider. Coverage: **94%** overall (excluding `app/main.py`), 149 tests passing.
+  only the AI provider. Coverage: **94%** overall (excluding `app/main.py`), 154 tests passing
+  (including document-scoped retrieval and `/api/ask` scoping).
 - Frontend tests use Vitest + Testing Library (jsdom) with mocked `fetch`, covering the API client,
-  answer/citation/source rendering, refusal state, feedback flow, the App-level ask flow, and the
-  static demo data/mode (recorded snapshot, no network calls, demo notices, disabled admin).
+  answer/citation/source rendering, refusal state, feedback flow, the App-level ask flow, live
+  Ask-tab upload + document scoping, browser-only local PDF/TXT Q&A, and the static demo data/mode
+  (recorded snapshot, no network calls, demo notices, disabled admin).
 - CI workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs three jobs on push/PR:
   **backend** (pgvector service container, `ruff`, `pytest --cov`, eval-set validation),
   **frontend** (`npm ci`, typecheck, test, build), and **docker-build** (builds both Dockerfiles).
@@ -422,8 +440,13 @@ failure honestly rather than filtering it out. See `docs/EVALUATION.md`.
 ## Known limitations
 
 - **No live hosted backend yet.** The GitHub Pages URL is a static demo with recorded answers and
-  no API/LLM. The cloud path (Gemini) is implemented and mock-tested but never called against the
-  real API in this build; Render blueprint/Compose are prepared, not verified on a cloud account.
+  no API/LLM; its local-file Q&A is an extractive keyword preview, not the RAG pipeline. The cloud
+  path (Gemini) is implemented and mock-tested but never called against the real API in this
+  build; Render blueprint/Compose are prepared, not verified on a cloud account.
+- **Browser preview is keyword-based** — the static-demo local file preview uses lexical matching
+  (BM25-style scoring, light stemming/synonyms), not embeddings or an LLM. It quotes verbatim
+  sentences and refuses below a coverage threshold, so paraphrased questions or PDFs with complex
+  layouts may be missed; PDFs must have selectable text (no OCR).
 - **Evaluation questions are unverified by a human** (`verified: false`) and small (40 dev / 20
   test), so differences of one or two questions are within noise.
 - **Regex fact matching** rewards exact facts/phrasings and may penalize valid paraphrases; there is

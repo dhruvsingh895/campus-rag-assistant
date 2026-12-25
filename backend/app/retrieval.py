@@ -27,6 +27,7 @@ _DENSE_SQL = text(
     FROM chunks c
     JOIN documents d ON d.id = c.document_id
     WHERE d.status = 'ready'
+      AND (CAST(:document_id AS uuid) IS NULL OR c.document_id = CAST(:document_id AS uuid))
     ORDER BY c.embedding <=> CAST(:qvec AS vector), c.id
     LIMIT :limit
     """
@@ -45,7 +46,9 @@ _KEYWORD_SQL = text(
     FROM chunks c
     JOIN documents d ON d.id = c.document_id
     CROSS JOIN q
-    WHERE d.status = 'ready' AND c.content_tsv @@ q.query
+    WHERE d.status = 'ready'
+      AND c.content_tsv @@ q.query
+      AND (CAST(:document_id AS uuid) IS NULL OR c.document_id = CAST(:document_id AS uuid))
     ORDER BY score DESC, c.id
     LIMIT :limit
     """
@@ -93,13 +96,43 @@ def _row_to_chunk(row: object) -> RetrievedChunk:
     )
 
 
-def dense_search(db: Session, query_vector: list[float], limit: int) -> list[RetrievedChunk]:
-    rows = db.execute(_DENSE_SQL, {"qvec": vector_literal(query_vector), "limit": int(limit)}).all()
+def _document_filter(document_id: UUID | None) -> str | None:
+    return None if document_id is None else str(document_id)
+
+
+def dense_search(
+    db: Session,
+    query_vector: list[float],
+    limit: int,
+    *,
+    document_id: UUID | None = None,
+) -> list[RetrievedChunk]:
+    rows = db.execute(
+        _DENSE_SQL,
+        {
+            "qvec": vector_literal(query_vector),
+            "limit": int(limit),
+            "document_id": _document_filter(document_id),
+        },
+    ).all()
     return [_row_to_chunk(row) for row in rows]
 
 
-def keyword_search(db: Session, question: str, limit: int) -> list[RetrievedChunk]:
-    rows = db.execute(_KEYWORD_SQL, {"question": question, "limit": int(limit)}).all()
+def keyword_search(
+    db: Session,
+    question: str,
+    limit: int,
+    *,
+    document_id: UUID | None = None,
+) -> list[RetrievedChunk]:
+    rows = db.execute(
+        _KEYWORD_SQL,
+        {
+            "question": question,
+            "limit": int(limit),
+            "document_id": _document_filter(document_id),
+        },
+    ).all()
     return [_row_to_chunk(row) for row in rows]
 
 
@@ -154,8 +187,13 @@ def retrieve(
     settings: Settings,
     *,
     reranker: Reranker | None = None,
+    document_id: UUID | None = None,
 ) -> RetrievalResult:
-    """Embed the question, retrieve candidates, optionally rerank, and return the top_k chunks."""
+    """Embed the question, retrieve candidates, optionally rerank, and return the top_k chunks.
+
+    When document_id is provided, only chunks from that ready document are eligible, which keeps
+    answers scoped to a file the user just uploaded.
+    """
     top_k = settings.top_k
     mode = settings.retrieval_mode
     reranked = reranker is not None
@@ -172,12 +210,12 @@ def retrieve(
         from app.ai.base import AIProviderError
 
         raise AIProviderError("Query embedding returned an unexpected number of vectors.")
-    dense_chunks = dense_search(db, embedding.vectors[0], pool)
+    dense_chunks = dense_search(db, embedding.vectors[0], pool, document_id=document_id)
 
     if mode == "dense":
         candidates = dense_chunks
     else:
-        keyword_chunks = keyword_search(db, question, pool)
+        keyword_chunks = keyword_search(db, question, pool, document_id=document_id)
         candidates = rrf_merge(dense_chunks, keyword_chunks, rrf_k=settings.rrf_k, limit=pool)
 
     if reranked and candidates:

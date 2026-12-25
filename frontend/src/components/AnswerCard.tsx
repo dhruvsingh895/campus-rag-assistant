@@ -24,6 +24,7 @@ export function AnswerCard({ turnId, response, onFeedback }: AnswerCardProps) {
   const [sending, setSending] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const isBrowserPreview = response.provider === 'browser';
 
   const sourceIndexes = useMemo(
     () => new Set(response.sources.map((source) => source.index)),
@@ -89,8 +90,9 @@ export function AnswerCard({ turnId, response, onFeedback }: AnswerCardProps) {
             <strong className="refusal__title">Not found in the uploaded documents</strong>
             <p className="refusal__text">{response.answer}</p>
             <p className="refusal__hint">
-              The assistant only answers from uploaded files, so it will not guess. Try rephrasing the
-              question or ask an administrator to upload the relevant document.
+              {isBrowserPreview
+                ? 'This browser-only preview returns only sentences found in your uploaded file, so it will not guess. Try rephrasing the question with words used in the document.'
+                : 'The assistant only answers from uploaded files, so it will not guess. Try rephrasing the question or ask an administrator to upload the relevant document.'}
             </p>
           </div>
         </div>
@@ -125,14 +127,22 @@ export function AnswerCard({ turnId, response, onFeedback }: AnswerCardProps) {
 
       <footer className="answer-footer">
         <div className="answer-footer__meta">
-          {DEMO_MODE && (
-            <span
-              className="recorded-badge"
-              title="Recorded response from the local Ollama stack; not generated live in this browser"
-            >
-              recorded
-            </span>
-          )}
+          {DEMO_MODE &&
+            (isBrowserPreview ? (
+              <span
+                className="recorded-badge recorded-badge--local"
+                title="Extractive keyword-search answer produced in your browser; no LLM or network request"
+              >
+                browser preview
+              </span>
+            ) : (
+              <span
+                className="recorded-badge"
+                title="Recorded response from the local Ollama stack; not generated live in this browser"
+              >
+                recorded
+              </span>
+            ))}
           <span>{response.model}</span>
           <span>{response.provider}</span>
           <span>{response.retrieval_mode} retrieval</span>
@@ -146,7 +156,11 @@ export function AnswerCard({ turnId, response, onFeedback }: AnswerCardProps) {
 
         <div className="feedback">
           {DEMO_MODE ? (
-            <span className="feedback__disabled">Feedback is disabled in this static demo.</span>
+            <span className="feedback__disabled">
+              {isBrowserPreview
+                ? 'Browser-only preview: feedback is disabled.'
+                : 'Feedback is disabled in this static demo.'}
+            </span>
           ) : (
             <>
               <span className="feedback__label">Was this helpful?</span>

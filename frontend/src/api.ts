@@ -18,7 +18,7 @@ export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/
 export const DEMO_MODE = (import.meta.env.VITE_DEMO_MODE ?? '').toLowerCase() === 'true';
 
 export const DEMO_LIVE_DISABLED_MESSAGE =
-  'This GitHub Pages showcase has no backend or LLM. Only the recorded sample questions can be answered here. Run the full stack locally for live questions.';
+  'This GitHub Pages showcase has no backend or LLM. Only the recorded sample questions can be answered here, or upload a PDF/TXT above for a browser-only extractive preview. Run the full stack locally for live questions.';
 
 export class ApiError extends Error {
   status: number;
@@ -103,16 +103,23 @@ export function listDocuments(): Promise<DocumentItem[]> {
   return apiRequest<DocumentItem[]>('/api/documents');
 }
 
-export function askQuestion(question: string): Promise<AskResponse> {
+export interface AskOptions {
+  /** Optional indexed document to restrict retrieval to (live backend only). */
+  documentId?: string | null;
+}
+
+export function askQuestion(question: string, options: AskOptions = {}): Promise<AskResponse> {
   if (DEMO_MODE) {
     const recorded = findDemoAnswer(question);
     if (!recorded) return Promise.reject(new DemoModeError(DEMO_LIVE_DISABLED_MESSAGE));
     return Promise.resolve(recorded);
   }
+  const body: { question: string; document_id?: string } = { question };
+  if (options.documentId) body.document_id = options.documentId;
   return apiRequest<AskResponse>('/api/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify(body),
   });
 }
 

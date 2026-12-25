@@ -62,6 +62,22 @@ describe('api client', () => {
     expect(JSON.parse(String(init.body))).toEqual({ question: 'Are exams open-book?' });
   });
 
+  it('includes document_id when asking about a scoped document', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ query_id: 'q2', answer: 'Due 15 May [1].', refused: false, sources: [] }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await askQuestion('When is the project due?', { documentId: 'doc-123' });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/ask');
+    expect(JSON.parse(String(init.body))).toEqual({
+      question: 'When is the project due?',
+      document_id: 'doc-123',
+    });
+  });
+
   it('throws ApiError with the server detail on failure', async () => {
     vi.stubGlobal(
       'fetch',

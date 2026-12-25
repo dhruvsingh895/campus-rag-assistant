@@ -104,17 +104,20 @@ export default function App() {
           <div className="demo-banner__inner">
             <strong>Static demo · GitHub Pages</strong>
             <span>
-              No backend or LLM runs on this page. Answers, citations, and refusals are real responses
-              recorded on 22 Dec 2026 from the local Ollama stack (<code>qwen3:4b</code> +{' '}
-              <code>nomic-embed-text</code>, dense retrieval, 300/40 chunking). Pick a recorded sample
-              question; live questions, uploads, deletes, and feedback are disabled.
+              No backend or LLM runs on this page. The recorded samples replay real responses recorded
+              on 22 Dec 2026 from the local Ollama stack (<code>qwen3:4b</code> +{' '}
+              <code>nomic-embed-text</code>). You can also upload a PDF/TXT to search privately in
+              your browser with a transparent extractive preview. Server-side uploads, deletes, and
+              feedback are disabled.
             </span>
           </div>
         </div>
       )}
 
       <main className="main">
-        {tab === 'ask' && <AskView documentCount={health?.documents ?? documents.length} />}
+        {tab === 'ask' && (
+          <AskView documents={documents} onDocumentsChanged={refreshAll} />
+        )}
         {tab === 'documents' && (
           <DocumentsView
             documents={documents}

@@ -110,6 +110,58 @@ describe('static demo mode', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('answers questions about a locally uploaded TXT with browser-only citations and refusals', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<App />);
+    await screen.findByText('Static demo');
+
+    const file = new File(
+      [
+        'Library Services. The library is open from 08:00 to 22:00 on weekdays. Students may borrow up to five books for fourteen days. The campus is closed during the winter semester break.',
+      ],
+      'my_policy.txt',
+      { type: 'text/plain' },
+    );
+    fireEvent.change(screen.getByLabelText('Choose a PDF or TXT'), {
+      target: { files: [file] },
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Ask about my_policy.txt' })).toBeTruthy();
+    expect(screen.getByText('Browser-only · extractive')).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'What is the minimum attendance requirement for each course?' }),
+    ).toBeNull();
+
+    const input = screen.getByLabelText('Your question');
+    fireEvent.change(input, { target: { value: 'How many books can I borrow from the library?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+    expect(await screen.findByText('browser preview')).toBeTruthy();
+    expect(screen.getByText('Browser-only preview: feedback is disabled.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Sources (1)' })).toBeTruthy();
+    expect(
+      screen.getByRole('article', { name: 'Source 1: my_policy.txt, page 1' }),
+    ).toBeTruthy();
+    expect(container.querySelector('.source-card__quote')?.textContent).toContain(
+      'borrow up to five books',
+    );
+    expect(document.querySelector('.answer-text')?.textContent).toContain('borrow up to five books');
+    expect(document.querySelector('.answer-text')?.textContent).toContain('[1]');
+
+    fireEvent.change(input, { target: { value: 'What is the parking permit fee?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(await screen.findByText(REFUSAL)).toBeTruthy();
+    expect(screen.getAllByText(REFUSAL)).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
+    expect(await screen.findByRole('heading', { name: 'Explore the static RAG showcase' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'What is the minimum attendance requirement for each course?' }),
+    ).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('shows the document snapshot and disables admin changes', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
