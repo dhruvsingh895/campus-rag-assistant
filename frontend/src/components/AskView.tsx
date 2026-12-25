@@ -272,8 +272,9 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
 
       {localDoc && (
         <p className="muted small file-scope__hint">
-          Ask in your own words. The preview ranks matching passages by keywords and quotes the
-          best-matching sentence(s) verbatim, with a page citation.
+          Ask in your own words. Personal-document questions like name, contact details, summary,
+          experience, skills, education, and projects use line-aware section routing; everything is
+          quoted verbatim with a page citation.
         </p>
       )}
     </section>
@@ -386,8 +387,9 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
             localDoc ? (
               <>
                 <p>
-                  Browser-only extractive preview: this searches the file you just loaded, quotes the
-                  best-matching sentence(s) verbatim, and cites the page. No LLM or server is involved.
+                  Browser-only extractive preview: this searches the file you just loaded, finds
+                  matching lines or résumé-style sections, quotes them verbatim, and cites the
+                  page. No LLM or server is involved.
                 </p>
                 <p className="notice notice--demo">
                   The file stays in this browser tab. Remove it to return to the recorded Ollama

@@ -42,7 +42,7 @@ preview, not a hosted RAG backend:
   runs. The generator re-chunks `sample_docs/` at 300/40 tokens with the backend's extractor and
   chunker, verifies every cited quote is verbatim in the exact retrieved chunk, and verifies the
   document list and flagged-chunk counts before writing TypeScript.
-- `.github/workflows/pages.yml` runs `npm ci`, typecheck, and the 31 frontend tests, then builds with
+- `.github/workflows/pages.yml` runs `npm ci`, typecheck, and the 33 frontend tests, then builds with
   `VITE_DEMO_MODE=true` and `VITE_BASE_PATH=/campus-rag-assistant/`, copies `dist/index.html` to
   `dist/404.html`, and deploys `frontend/dist` with GitHub Pages Actions (`configure-pages`,
   `upload-pages-artifact`, `deploy-pages`). It runs on `frontend/**` pushes and `workflow_dispatch`.
@@ -55,12 +55,15 @@ preview, not a hosted RAG backend:
   (not the document refusal string). Server-side Admin upload/delete and feedback are visibly
   disabled. No API keys or network requests are involved.
 - **Ask about your own file:** the Ask tab also accepts a local PDF/TXT (up to 10 MB / 200 PDF
-  pages). `pdfjs-dist` extracts page text in the browser (lazy-loaded worker chunk), a small
-  BM25-style keyword ranker selects passages, and the answer quotes the best-matching sentence(s)
-  verbatim with file/page citations, or returns the exact refusal string. These answers are tagged
-  `browser preview` and labeled "Browser-only · extractive"; the file never leaves the browser and
-  no LLM is called. Prompt-injection-like passages are skipped and counted. This is a transparent
-  keyword preview, not the Ollama RAG pipeline.
+  pages). `pdfjs-dist` extracts page text in the browser (lazy-loaded worker chunk), and a
+  line-aware, section-scoped BM25-style keyword ranker selects verbatim extracts with file/page
+  citations, or returns the exact refusal string. The browser preview also recognizes common
+  personal-document intents (name, email/phone/profile links, and summary/experience/skills/
+  education/projects/certifications sections) via transparent extractive lookups; it still quotes
+  only text that appears in the file. These answers are tagged `browser preview` and labeled
+  "Browser-only · extractive"; the file never leaves the browser and no LLM is called.
+  Prompt-injection-like passages are skipped and counted. This is a transparent keyword preview,
+  not the Ollama RAG pipeline.
 - To regenerate the recorded data after changing the curated question list, run:
 
   ```powershell

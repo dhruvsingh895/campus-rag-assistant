@@ -75,12 +75,16 @@ The public link is a deliberately read-only GitHub Pages build of the real React
   quote, full chunk passage, retrieval score, latency, and token counts.
 - **Ask about your own file (browser-only)** — the Ask tab accepts a local PDF or TXT (up to
   10 MB / 200 PDF pages). [`frontend/src/localDocumentQa.ts`](frontend/src/localDocumentQa.ts)
-  extracts page text with `pdfjs-dist` in the browser, splits it into page-scoped passages, ranks
-  them with a small BM25-style keyword scorer, and answers with verbatim quoted sentences plus a
-  page citation (or the exact refusal string when nothing matches). Answers are tagged
-  `browser preview` and labeled "Browser-only · extractive"; no LLM is called, no network request
-  is made, and the file never leaves the browser tab. Prompt-injection-like passages are skipped
-  and counted. This is a transparent keyword preview, not the Ollama RAG pipeline.
+  extracts page text with `pdfjs-dist` in the browser, rebuilds line-aware, section-scoped
+  passages (repairing line-wrap hyphenation and keeping bullets/titles intact), and answers with
+  verbatim quoted extracts plus a page citation. It uses a small BM25-style keyword scorer plus
+  transparent extractive shortcuts: résumé-style name/contact lookups, section routing for summary,
+  experience, skills, education, projects, and certifications, and a supporting bullet when a
+  matched title is quoted. Nothing is paraphrased or invented; when no passage matches it returns
+  the exact refusal string. Answers are tagged `browser preview` and labeled
+  "Browser-only · extractive"; no LLM is called, no network request is made, and the file never
+  leaves the browser tab. Prompt-injection-like passages are skipped and counted. This is a
+  transparent keyword preview, not the Ollama RAG pipeline.
 - **Honest static limits** — there is no backend, database, LLM, or API key in the browser. Any
   other typed question without a local file shows a blue "Static demo — live questions are
   disabled" notice, not the document-grounded refusal state. Documents shows the 8-document /
@@ -374,7 +378,7 @@ Run once, after selecting 300/40 dense on dev. **Do not over-read the 20/20:** t
 .\.venv\Scripts\ruff.exe check app tests
 .\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing
 
-# Frontend (from frontend/): strict typecheck + 31 tests + production build
+# Frontend (from frontend/): strict typecheck + 33 tests + production build
 npm run typecheck
 npm test
 npm run build

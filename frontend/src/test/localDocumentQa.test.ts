@@ -14,6 +14,32 @@ Students must attend at least 80% of scheduled classes in every course. Students
 
 Library Services. The library is open from 08:00 to 22:00 on weekdays. Students may borrow up to five books for fourteen days. The campus is closed during the winter semester break.`;
 
+const RESUME_TEXT = `PRIYA SHARMA
+Bengaluru, Karnataka, India | +91 9876543210 | priya.sharma@example.com
+LinkedIn: linkedin.com/in/priya-sharma | GitHub: github.com/priyasharma
+Portfolio: priya-sharma.dev
+PROFESSIONAL SUMMARY
+Final-year Computer Science student who builds full-
+stack web applications with Python and React. Interested in backend engineering.
+TECHNICAL SKILLS
+Programming Languages: Python, TypeScript, SQL
+Backend Development: FastAPI, PostgreSQL, REST APIs
+Frontend Development: React, Next.js
+EXPERIENCE
+Software Engineering Intern, Acme Corp January 2025 – Present
+• Built a REST API that reduced response times by 40%.
+• Wrote integration tests for the billing service.
+Teaching Assistant, Example University June 2024 – December 2024
+• Led weekly labs for 30 students.
+EDUCATION
+B.Tech in Computer Science 2022 – 2026
+Example Institute of Technology CGPA: 8.5/10
+PROJECTS
+Notes App Full-Stack
+Live Demo: https://notepad.example.dev/notes | GitHub: https://github.com/priyasharma/notepad
+Technologies: React, TypeScript, SQLite
+• Built offline-first note taking with conflict resolution.`;
+
 function textFile(content: string, name = 'policy.txt'): File {
   return new File([content], name, { type: 'text/plain' });
 }
@@ -115,6 +141,90 @@ describe('browser-only local document Q&A', () => {
     expect(admissions.refused).toBe(false);
     expect(admissions.sources[0].page).toBe(1);
     expect(admissions.sources[0].quote).toContain('31 March');
+  });
+
+  it('extracts a candidate name and contact details without guessing', async () => {
+    const document = await loadLocalDocument(textFile(RESUME_TEXT, 'resume.txt'));
+
+    const name = answerFromLocalDocument(document, 'What is my name?');
+    expect(name.refused).toBe(false);
+    expect(name.sources[0].quote).toBe('PRIYA SHARMA');
+    expect(name.sources[0].passage).toContain('PRIYA SHARMA');
+    expect(name.answer).toContain('PRIYA SHARMA');
+
+    const email = answerFromLocalDocument(document, 'What is my email?');
+    expect(email.sources[0].quote).toBe('priya.sharma@example.com');
+    const phone = answerFromLocalDocument(document, 'What is my phone number?');
+    expect(phone.sources[0].quote).toBe('+91 9876543210');
+    const github = answerFromLocalDocument(document, 'What is my GitHub?');
+    expect(github.sources[0].quote).toBe('github.com/priyasharma');
+    const linkedin = answerFromLocalDocument(document, 'What is my LinkedIn?');
+    expect(linkedin.sources[0].quote).toContain('linkedin.com/in/priya-sharma');
+    const portfolio = answerFromLocalDocument(document, 'What is my portfolio?');
+    expect(portfolio.sources[0].quote).toBe('priya-sharma.dev');
+    const location = answerFromLocalDocument(document, 'Where do I live?');
+    expect(location.sources[0].quote).toBe('Bengaluru, Karnataka, India');
+
+    const contact = answerFromLocalDocument(document, 'Give me your contact details');
+    expect(contact.refused).toBe(false);
+    const contactQuotes = contact.sources.map((source) => source.quote).join(' ');
+    expect(contactQuotes).toContain('priya.sharma@example.com');
+    expect(contactQuotes).toContain('github.com/priyasharma');
+  });
+
+  it('routes broad résumé questions to the right section and quotes real content', async () => {
+    const document = await loadLocalDocument(textFile(RESUME_TEXT, 'resume.txt'));
+
+    const experience = answerFromLocalDocument(document, 'Tell me about your experience');
+    expect(experience.refused).toBe(false);
+    const experienceQuotes = experience.sources.map((source) => source.quote);
+    expect(experienceQuotes.some((quote) => quote.includes('Software Engineering Intern, Acme Corp'))).toBe(
+      true,
+    );
+    expect(experienceQuotes.some((quote) => quote.includes('Built a REST API'))).toBe(true);
+    expect(experienceQuotes.join(' ')).not.toContain('Programming Languages');
+    for (const source of experience.sources) {
+      expect(source.passage).toContain(source.quote);
+    }
+
+    const acme = answerFromLocalDocument(document, 'What did I do at Acme Corp?');
+    expect(acme.refused).toBe(false);
+    const acmeQuotes = acme.sources.map((source) => source.quote).join(' ');
+    expect(acmeQuotes).toContain('Software Engineering Intern, Acme Corp');
+    expect(acmeQuotes).toContain('Built a REST API');
+
+    const skills = answerFromLocalDocument(document, 'What are your skills?');
+    const skillQuotes = skills.sources.map((source) => source.quote);
+    expect(skillQuotes[0]).toBe('Programming Languages: Python, TypeScript, SQL');
+    expect(skillQuotes.some((quote) => quote.includes('Backend Development'))).toBe(true);
+    expect(skillQuotes.join(' ')).not.toContain('Software Engineering Intern');
+
+    const education = answerFromLocalDocument(document, 'Where did you study?');
+    const educationQuotes = education.sources.map((source) => source.quote).join(' ');
+    expect(educationQuotes).toContain('B.Tech in Computer Science');
+    expect(educationQuotes).toContain('CGPA: 8.5/10');
+
+    const projects = answerFromLocalDocument(document, 'Tell me about your projects');
+    const projectQuotes = projects.sources.map((source) => source.quote).join(' ');
+    expect(projectQuotes).toContain('Notes App Full-Stack');
+    expect(projectQuotes).toContain('Technologies: React, TypeScript, SQLite');
+    expect(projectQuotes).not.toContain('Live Demo: https://');
+
+    const projectAlias = answerFromLocalDocument(document, 'Tell me about notepad');
+    expect(projectAlias.refused).toBe(false);
+    const aliasQuotes = projectAlias.sources.map((source) => source.quote);
+    expect(aliasQuotes.some((quote) => quote.includes('notepad'))).toBe(true);
+    expect(aliasQuotes).toContain('Notes App Full-Stack');
+
+    const summary = answerFromLocalDocument(document, 'Tell me about yourself');
+    expect(summary.refused).toBe(false);
+    expect(summary.sources[0].quote).toContain('Final-year Computer Science student');
+    expect(summary.sources[0].quote).toContain('full-stack');
+
+    const unrelated = answerFromLocalDocument(document, 'What is the cafeteria menu?');
+    expect(unrelated.refused).toBe(true);
+    expect(unrelated.answer).toBe(LOCAL_REFUSAL);
+    expect(unrelated.sources).toEqual([]);
   });
 
   it('splits a long TXT file into multiple chunks', async () => {

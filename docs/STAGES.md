@@ -324,7 +324,7 @@ npm run dev       # http://localhost:5173 with /api proxied to 127.0.0.1:8000
 **Plan.**
 - Backend: pytest against a real pgvector Postgres (`rag_test` database) with a fake AI provider
   only; 154 tests, 95% line coverage excluding `app/main.py`; ruff (E,F,I,B,UP).
-- Frontend: Vitest + Testing Library (31 tests), strict TypeScript typecheck, production build.
+- Frontend: Vitest + Testing Library (33 tests), strict TypeScript typecheck, production build.
 - GitHub Actions `.github/workflows/ci.yml`: three jobs — backend (service container
   `pgvector/pgvector:pg17`, ruff, pytest with coverage, evaluation-set validation), frontend
   (npm ci, typecheck, test, build), docker-build (builds both Dockerfiles after tests pass).
