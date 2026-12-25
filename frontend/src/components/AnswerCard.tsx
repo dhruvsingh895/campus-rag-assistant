@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { DEMO_MODE } from '../api';
 import type { AskResponse, FeedbackResponse } from '../types';
 import { formatMs } from '../format';
 import { SourceCard } from './SourceCard';
@@ -124,6 +125,14 @@ export function AnswerCard({ turnId, response, onFeedback }: AnswerCardProps) {
 
       <footer className="answer-footer">
         <div className="answer-footer__meta">
+          {DEMO_MODE && (
+            <span
+              className="recorded-badge"
+              title="Recorded response from the local Ollama stack; not generated live in this browser"
+            >
+              recorded
+            </span>
+          )}
           <span>{response.model}</span>
           <span>{response.provider}</span>
           <span>{response.retrieval_mode} retrieval</span>
@@ -136,75 +145,81 @@ export function AnswerCard({ turnId, response, onFeedback }: AnswerCardProps) {
         </div>
 
         <div className="feedback">
-          <span className="feedback__label">Was this helpful?</span>
-          <div className="feedback__buttons">
-            <button
-              type="button"
-              className={`btn btn--icon${vote === 'up' ? ' btn--selected' : ''}`}
-              onClick={() => void sendFeedback(true)}
-              disabled={sending}
-              aria-pressed={vote === 'up'}
-              aria-label="Helpful"
-              title="Helpful"
-            >
-              Helpful
-            </button>
-            <button
-              type="button"
-              className={`btn btn--icon${vote === 'down' ? ' btn--selected' : ''}`}
-              onClick={() => void sendFeedback(false)}
-              disabled={sending}
-              aria-pressed={vote === 'down'}
-              aria-label="Not helpful"
-              title="Not helpful"
-            >
-              Not helpful
-            </button>
-            {vote && !commentOpen && (
-              <button
-                type="button"
-                className="btn btn--ghost btn--small"
-                onClick={() => setCommentOpen(true)}
-                disabled={sending}
-              >
-                Add a comment
-              </button>
-            )}
-          </div>
-          {feedbackMessage && (
-            <span className="feedback__success" role="status">
-              {feedbackMessage}
-            </span>
-          )}
-          {feedbackError && (
-            <span className="feedback__error" role="alert">
-              {feedbackError}
-            </span>
-          )}
-          {commentOpen && (
-            <form
-              className="feedback__comment"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void sendFeedback(vote !== 'down', true);
-              }}
-            >
-              <textarea
-                value={comment}
-                onChange={(event) => setComment(event.target.value)}
-                placeholder="Optional: what was wrong or especially useful?"
-                maxLength={1000}
-                rows={2}
-                aria-label="Feedback comment"
-              />
-              <button
-                type="submit"
-                className="btn btn--primary btn--small"
-                disabled={sending || !vote}
-              >
-                {sending ? 'Sending…' : 'Send comment'}
-              </button>
-            </form>
+          {DEMO_MODE ? (
+            <span className="feedback__disabled">Feedback is disabled in this static demo.</span>
+          ) : (
+            <>
+              <span className="feedback__label">Was this helpful?</span>
+              <div className="feedback__buttons">
+                <button
+                  type="button"
+                  className={`btn btn--icon${vote === 'up' ? ' btn--selected' : ''}`}
+                  onClick={() => void sendFeedback(true)}
+                  disabled={sending}
+                  aria-pressed={vote === 'up'}
+                  aria-label="Helpful"
+                  title="Helpful"
+                >
+                  Helpful
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn--icon${vote === 'down' ? ' btn--selected' : ''}`}
+                  onClick={() => void sendFeedback(false)}
+                  disabled={sending}
+                  aria-pressed={vote === 'down'}
+                  aria-label="Not helpful"
+                  title="Not helpful"
+                >
+                  Not helpful
+                </button>
+                {vote && !commentOpen && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--small"
+                    onClick={() => setCommentOpen(true)}
+                    disabled={sending}
+                  >
+                    Add a comment
+                  </button>
+                )}
+              </div>
+              {feedbackMessage && (
+                <span className="feedback__success" role="status">
+                  {feedbackMessage}
+                </span>
+              )}
+              {feedbackError && (
+                <span className="feedback__error" role="alert">
+                  {feedbackError}
+                </span>
+              )}
+              {commentOpen && (
+                <form
+                  className="feedback__comment"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void sendFeedback(vote !== 'down', true);
+                  }}
+                >
+                  <textarea
+                    value={comment}
+                    onChange={(event) => setComment(event.target.value)}
+                    placeholder="Optional: what was wrong or especially useful?"
+                    maxLength={1000}
+                    rows={2}
+                    aria-label="Feedback comment"
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn--primary btn--small"
+                    disabled={sending || !vote}
+                  >
+                    {sending ? 'Sending…' : 'Send comment'}
+                  </button>
+                </form>
+              )}
+            </>
           )}
         </div>
       </footer>

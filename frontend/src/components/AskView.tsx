@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { askQuestion, submitFeedback } from '../api';
+import { DEMO_MODE, DemoModeError, askQuestion, submitFeedback } from '../api';
+import { DEMO_SUGGESTED_QUESTIONS } from '../demoData';
 import type { AskResponse } from '../types';
 import { AnswerCard } from './AnswerCard';
 
@@ -9,6 +10,7 @@ interface Turn {
   loading: boolean;
   response?: AskResponse;
   error?: string;
+  demoNotice?: boolean;
 }
 
 interface AskViewProps {
@@ -28,6 +30,7 @@ export function AskView({ documentCount }: AskViewProps) {
   const [asking, setAsking] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const counter = useRef(0);
+  const suggestions = DEMO_MODE ? DEMO_SUGGESTED_QUESTIONS : SUGGESTED_QUESTIONS;
 
   useEffect(() => {
     if (turns.length > 0 && endRef.current?.scrollIntoView) {
@@ -50,8 +53,11 @@ export function AskView({ documentCount }: AskViewProps) {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+      const demoNotice = error instanceof DemoModeError;
       setTurns((current) =>
-        current.map((turn) => (turn.id === id ? { ...turn, loading: false, error: message } : turn)),
+        current.map((turn) =>
+          turn.id === id ? { ...turn, loading: false, error: message, demoNotice } : turn,
+        ),
       );
     } finally {
       setAsking(false);
@@ -70,35 +76,57 @@ export function AskView({ documentCount }: AskViewProps) {
     }
   }
 
+  const chips = (
+    <div
+      className="chips"
+      aria-label={DEMO_MODE ? 'Recorded sample questions' : 'Example questions'}
+    >
+      {suggestions.map((suggestion) => (
+        <button
+          key={suggestion}
+          type="button"
+          className="chip"
+          onClick={() => void submit(suggestion)}
+          disabled={asking}
+        >
+          {suggestion}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <section className="ask-view" aria-label="Ask a question">
       {turns.length === 0 && (
         <div className="intro">
-          <h2>Ask the university rules assistant</h2>
-          <p>
-            Answers are generated only from the uploaded documents and always include citations with the
-            source file, page, and quoted passage. If the documents do not contain the answer, the
-            assistant refuses instead of guessing.
-          </p>
-          {documentCount === 0 && (
+          <h2>{DEMO_MODE ? 'Explore the static RAG showcase' : 'Ask the university rules assistant'}</h2>
+          {DEMO_MODE ? (
+            <>
+              <p>
+                This showcase replays real answers recorded from the local Ollama stack on the
+                fictional Northbridge University corpus. Each recorded answer keeps its file, page,
+                quote, full passage, and refusal state — but there is no live backend or LLM on this
+                page.
+              </p>
+              <p className="notice notice--demo">
+                Pick a recorded sample question below. Typing any other question shows a static-demo
+                notice instead of a live answer.
+              </p>
+            </>
+          ) : (
+            <p>
+              Answers are generated only from the uploaded documents and always include citations with
+              the source file, page, and quoted passage. If the documents do not contain the answer,
+              the assistant refuses instead of guessing.
+            </p>
+          )}
+          {!DEMO_MODE && documentCount === 0 && (
             <p className="notice notice--warning">
               No documents are indexed yet. Open the <strong>Admin</strong> tab to upload PDF or TXT
               files.
             </p>
           )}
-          <div className="chips" aria-label="Example questions">
-            {SUGGESTED_QUESTIONS.map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                className="chip"
-                onClick={() => void submit(suggestion)}
-                disabled={asking}
-              >
-                {suggestion}
-              </button>
-            ))}
-          </div>
+          {chips}
         </div>
       )}
 
@@ -112,14 +140,24 @@ export function AskView({ documentCount }: AskViewProps) {
             {turn.loading && (
               <div className="answer-card answer-card--loading" role="status" aria-live="polite">
                 <span className="spinner" aria-hidden="true" />
-                <span>Searching the documents and drafting a cited answer…</span>
+                <span>
+                  {DEMO_MODE
+                    ? 'Loading the recorded answer…'
+                    : 'Searching the documents and drafting a cited answer…'}
+                </span>
               </div>
             )}
-            {turn.error && (
-              <div className="answer-card answer-card--error" role="alert">
-                <strong>Could not get an answer.</strong> {turn.error}
-              </div>
-            )}
+            {turn.error &&
+              (turn.demoNotice ? (
+                <div className="answer-card answer-card--demo" role="status">
+                  <strong>Static demo — live questions are disabled.</strong>
+                  <p>{turn.error}</p>
+                </div>
+              ) : (
+                <div className="answer-card answer-card--error" role="alert">
+                  <strong>Could not get an answer.</strong> {turn.error}
+                </div>
+              ))}
             {turn.response && (
               <AnswerCard
                 turnId={turn.id}
@@ -133,6 +171,13 @@ export function AskView({ documentCount }: AskViewProps) {
         ))}
         <div ref={endRef} />
       </div>
+
+      {DEMO_MODE && turns.length > 0 && (
+        <div className="demo-samples">
+          <span className="demo-samples__label">Try another recorded sample</span>
+          {chips}
+        </div>
+      )}
 
       <form className="ask-form" onSubmit={handleSubmit}>
         <label className="sr-only" htmlFor="question-input">

@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { deleteDocument, uploadDocument } from '../api';
+import { DEMO_MODE, deleteDocument, uploadDocument } from '../api';
 import { documentKind, formatBytes } from '../format';
 import type { DocumentItem } from '../types';
 
@@ -27,7 +27,34 @@ function storeKey(value: string) {
   }
 }
 
-export function AdminView({ documents, onChanged }: AdminViewProps) {
+export function AdminView(props: AdminViewProps) {
+  return DEMO_MODE ? <DemoAdminView documents={props.documents} /> : <LiveAdminView {...props} />;
+}
+
+function DemoAdminView({ documents }: { documents: DocumentItem[] }) {
+  return (
+    <section className="panel" aria-label="Admin">
+      <div className="panel__header">
+        <div>
+          <h2>Admin: manage documents</h2>
+          <p className="muted">Uploads and deletions are disabled in the static GitHub Pages demo.</p>
+        </div>
+      </div>
+      <p className="notice notice--demo">
+        This showcase has no backend, database, or admin key. It only replays recorded answers and
+        shows a snapshot of the {documents.length} sample documents.
+      </p>
+      <p className="muted">
+        To upload or delete PDF/TXT files, run the full stack locally with the{' '}
+        <code>X-Admin-Key</code> header, or deploy the backend and set{' '}
+        <code>VITE_API_BASE_URL</code> for a live frontend build. See the repository README and{' '}
+        <code>docs/DEPLOYMENT.md</code>.
+      </p>
+    </section>
+  );
+}
+
+function LiveAdminView({ documents, onChanged }: AdminViewProps) {
   const [adminKey, setAdminKey] = useState(readStoredKey);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);

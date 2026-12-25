@@ -6,6 +6,22 @@ interface HealthBadgeProps {
 }
 
 export function HealthBadge({ health, error }: HealthBadgeProps) {
+  if (health?.status === 'static-demo') {
+    return (
+      <div
+        className="health health--demo"
+        role="status"
+        title="Static GitHub Pages showcase: recorded snapshot, no live backend"
+      >
+        <span className="health__dot" aria-hidden="true" />
+        <span className="health__label">Static demo</span>
+        <span className="health__details">
+          recorded · {health.provider} · {health.llm_model} · {health.retrieval_mode} ·{' '}
+          {health.documents} docs
+        </span>
+      </div>
+    );
+  }
   if (health) {
     return (
       <div className="health health--ok" role="status" title="Backend health check">

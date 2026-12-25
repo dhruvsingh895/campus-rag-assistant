@@ -1,3 +1,4 @@
+import { DEMO_DOCUMENTS, DEMO_HEALTH, findDemoAnswer } from './demoData';
 import type {
   AskResponse,
   DocumentItem,
@@ -9,6 +10,16 @@ import type {
 /** Optional absolute API origin for split deployments (e.g. Vercel + Render). Empty = same origin. */
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 
+/**
+ * Build-time switch for the GitHub Pages showcase. When true, no network requests are made:
+ * health/documents come from a recorded snapshot, recorded questions replay real answers,
+ * and everything that needs a live backend is disabled with an explicit notice.
+ */
+export const DEMO_MODE = (import.meta.env.VITE_DEMO_MODE ?? '').toLowerCase() === 'true';
+
+export const DEMO_LIVE_DISABLED_MESSAGE =
+  'This GitHub Pages showcase has no backend or LLM. Only the recorded sample questions can be answered here. Run the full stack locally for live questions.';
+
 export class ApiError extends Error {
   status: number;
 
@@ -16,6 +27,14 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+  }
+}
+
+/** Raised when a feature that needs the live backend is used in static demo mode. */
+export class DemoModeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DemoModeError';
   }
 }
 
@@ -75,14 +94,21 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 }
 
 export function getHealth(): Promise<Health> {
+  if (DEMO_MODE) return Promise.resolve({ ...DEMO_HEALTH });
   return apiRequest<Health>('/api/health');
 }
 
 export function listDocuments(): Promise<DocumentItem[]> {
+  if (DEMO_MODE) return Promise.resolve(DEMO_DOCUMENTS.map((document) => ({ ...document })));
   return apiRequest<DocumentItem[]>('/api/documents');
 }
 
 export function askQuestion(question: string): Promise<AskResponse> {
+  if (DEMO_MODE) {
+    const recorded = findDemoAnswer(question);
+    if (!recorded) return Promise.reject(new DemoModeError(DEMO_LIVE_DISABLED_MESSAGE));
+    return Promise.resolve(recorded);
+  }
   return apiRequest<AskResponse>('/api/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -91,6 +117,9 @@ export function askQuestion(question: string): Promise<AskResponse> {
 }
 
 export function submitFeedback(payload: FeedbackPayload): Promise<FeedbackResponse> {
+  if (DEMO_MODE) {
+    return Promise.reject(new DemoModeError('Feedback is not saved in the static demo.'));
+  }
   return apiRequest<FeedbackResponse>('/api/feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -99,6 +128,9 @@ export function submitFeedback(payload: FeedbackPayload): Promise<FeedbackRespon
 }
 
 export function uploadDocument(file: File, adminKey: string): Promise<DocumentItem> {
+  if (DEMO_MODE) {
+    return Promise.reject(new DemoModeError('Uploads are disabled in the static demo.'));
+  }
   const form = new FormData();
   form.append('file', file);
   return apiRequest<DocumentItem>('/api/documents', {
@@ -109,6 +141,9 @@ export function uploadDocument(file: File, adminKey: string): Promise<DocumentIt
 }
 
 export function deleteDocument(documentId: string, adminKey: string): Promise<void> {
+  if (DEMO_MODE) {
+    return Promise.reject(new DemoModeError('Deletions are disabled in the static demo.'));
+  }
   return apiRequest<void>(`/api/documents/${encodeURIComponent(documentId)}`, {
     method: 'DELETE',
     headers: { 'X-Admin-Key': adminKey },

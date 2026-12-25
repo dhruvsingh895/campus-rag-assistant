@@ -1,3 +1,4 @@
+import { DEMO_MODE } from '../api';
 import type { DocumentItem } from '../types';
 import { documentKind, formatBytes, formatDate } from '../format';
 
@@ -13,14 +14,25 @@ export function DocumentsView({ documents, loading, error, onRefresh }: Document
     <section className="panel" aria-label="Indexed documents">
       <div className="panel__header">
         <div>
-          <h2>Indexed documents</h2>
+          <h2>{DEMO_MODE ? 'Indexed documents (snapshot)' : 'Indexed documents'}</h2>
           <p className="muted">
-            {documents.length} document{documents.length === 1 ? '' : 's'} available to the assistant.
+            {DEMO_MODE
+              ? `Snapshot of the ${documents.length} document${documents.length === 1 ? '' : 's'} indexed on 22 Dec 2026 for the recorded answers (300/40 chunking).`
+              : `${documents.length} document${documents.length === 1 ? '' : 's'} available to the assistant.`}
           </p>
         </div>
-        <button type="button" className="btn btn--ghost" onClick={onRefresh} disabled={loading}>
-          {loading ? 'Refreshing…' : 'Refresh'}
-        </button>
+        {DEMO_MODE ? (
+          <span
+            className="tag tag--snapshot"
+            title="Static snapshot; no live database is queried on this page."
+          >
+            Static snapshot
+          </span>
+        ) : (
+          <button type="button" className="btn btn--ghost" onClick={onRefresh} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        )}
       </div>
 
       {error && (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getHealth, listDocuments } from './api';
+import { DEMO_MODE, getHealth, listDocuments } from './api';
 import { AdminView } from './components/AdminView';
 import { AskView } from './components/AskView';
 import { DocumentsView } from './components/DocumentsView';
@@ -99,6 +99,20 @@ export default function App() {
         </nav>
       </header>
 
+      {DEMO_MODE && (
+        <div className="demo-banner" role="note">
+          <div className="demo-banner__inner">
+            <strong>Static demo · GitHub Pages</strong>
+            <span>
+              No backend or LLM runs on this page. Answers, citations, and refusals are real responses
+              recorded on 22 Dec 2026 from the local Ollama stack (<code>qwen3:4b</code> +{' '}
+              <code>nomic-embed-text</code>, dense retrieval, 300/40 chunking). Pick a recorded sample
+              question; live questions, uploads, deletes, and feedback are disabled.
+            </span>
+          </div>
+        </div>
+      )}
+
       <main className="main">
         {tab === 'ask' && <AskView documentCount={health?.documents ?? documents.length} />}
         {tab === 'documents' && (
@@ -113,10 +127,17 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <p>
-          Answers are grounded only in the uploaded documents and refuse when the answer is missing.
-          The bundled sample corpus describes the fictional Northbridge University.
-        </p>
+        {DEMO_MODE ? (
+          <p>
+            Static showcase: recorded answers and a document snapshot from the fictional Northbridge
+            University sample corpus. No live model or database runs on this page.
+          </p>
+        ) : (
+          <p>
+            Answers are grounded only in the uploaded documents and refuse when the answer is missing.
+            The bundled sample corpus describes the fictional Northbridge University.
+          </p>
+        )}
       </footer>
     </div>
   );
