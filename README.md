@@ -381,7 +381,7 @@ npm run build
 ```
 
 - Backend tests use the real PostgreSQL/pgvector database (`rag_test`, created on demand) and fake
-  only the AI provider. Coverage: **94%** overall (excluding `app/main.py`), 154 tests passing
+  only the AI provider. Coverage: **95%** overall (excluding `app/main.py`), 154 tests passing
   (including document-scoped retrieval and `/api/ask` scoping).
 - Frontend tests use Vitest + Testing Library (jsdom) with mocked `fetch`, covering the API client,
   answer/citation/source rendering, refusal state, feedback flow, the App-level ask flow, live
