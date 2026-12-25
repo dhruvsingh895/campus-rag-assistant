@@ -25,7 +25,7 @@ class AIProviderError(RuntimeError):
 
 
 class AIProvider(ABC):
-    """Both the local Ollama stack and the Gemini free-tier API implement this."""
+    """The Ollama, Gemini and NVIDIA NIM backends implement this interface."""
 
     provider_name: str
     llm_model: str

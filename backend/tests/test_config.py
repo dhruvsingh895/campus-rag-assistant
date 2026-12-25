@@ -35,6 +35,10 @@ def test_defaults_match_local_ollama_stack() -> None:
         "max_upload_mb": 10,
         "gemini_llm_model": "gemini-2.5-flash-lite",
         "gemini_embed_model": "gemini-embedding-001",
+        "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
+        "nvidia_llm_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia_embed_model": "nvidia/nemotron-3.5-embed-1b",
+        "nvidia_disable_thinking": True,
     }
     for name, value in expected.items():
         assert fields[name].default == value, name

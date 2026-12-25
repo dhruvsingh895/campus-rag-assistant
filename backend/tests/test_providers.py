@@ -1,4 +1,4 @@
-"""Provider tests using httpx.MockTransport (no network, covers Ollama + Gemini adapters)."""
+"""Provider tests using httpx.MockTransport (no network; covers Ollama, Gemini + NVIDIA adapters)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import httpx
 import pytest
 
-from app.ai import AIProviderError, GeminiProvider, OllamaProvider, build_provider
+from app.ai import AIProviderError, GeminiProvider, NvidiaProvider, OllamaProvider, build_provider
 from app.ai.base import AIProvider
 from app.config import Settings
 
@@ -38,6 +38,20 @@ def _gemini(handler, **kwargs) -> GeminiProvider:
     }
     defaults.update(kwargs)
     return GeminiProvider(client=client, **defaults)
+
+
+def _nvidia(handler, **kwargs) -> NvidiaProvider:
+    client = httpx.Client(
+        base_url="https://nvidia.test/v1", transport=httpx.MockTransport(handler)
+    )
+    defaults = {
+        "api_key": "test-key",
+        "llm_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "embed_model": "nvidia/nemotron-3.5-embed-1b",
+        "embedding_dim": 3,
+    }
+    defaults.update(kwargs)
+    return NvidiaProvider(client=client, **defaults)
 
 
 # --------------------------------------------------------------------------- Ollama
@@ -352,6 +366,245 @@ def test_gemini_network_errors_are_retried(monkeypatch) -> None:
         _gemini(network_error).embed(["x"])
 
 
+# --------------------------------------------------------------------------- NVIDIA NIM
+
+
+def test_nvidia_embed_payload_and_vectors() -> None:
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/embeddings"
+        assert request.headers["authorization"] == "Bearer test-key"
+        payload = json.loads(request.content)
+        seen.append(payload)
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"index": index, "embedding": [0.5, 0.25, 0.1]}
+                    for index in range(len(payload["input"]))
+                ],
+                "usage": {"prompt_tokens": len(payload["input"]) * 4},
+            },
+        )
+
+    provider = _nvidia(handler)
+    result = provider.embed(["doc one", "doc two"], task="document")
+    assert result.vectors == [[0.5, 0.25, 0.1], [0.5, 0.25, 0.1]]
+    assert result.prompt_tokens == 8
+    first = seen[0]
+    assert first["model"] == "nvidia/nemotron-3.5-embed-1b"
+    assert first["input"] == ["doc one", "doc two"]
+    assert first["input_type"] == "passage"
+    assert first["modality"] == "text"
+    assert first["embedding_type"] == "float"
+    assert first["encoding_format"] == "float"
+    assert first["dimensions"] == 3
+    assert first["truncate"] == "END"
+
+    provider.embed(["query"], task="query")
+    assert seen[1]["input_type"] == "query"
+
+
+def test_nvidia_embed_batches_requests_and_tolerates_missing_usage() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        calls.append(len(payload["input"]))
+        return httpx.Response(
+            200,
+            json={"data": [{"embedding": [0.1, 0.2, 0.3]} for _ in payload["input"]]},
+        )
+
+    provider = _nvidia(handler)
+    result = provider.embed([f"text {i}" for i in range(70)])
+    assert calls == [32, 32, 6]
+    assert len(result.vectors) == 70
+    assert result.prompt_tokens == 0
+
+
+def test_nvidia_embed_empty_input_skips_network() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("network should not be called")
+
+    result = _nvidia(handler).embed([])
+    assert result.vectors == [] and result.prompt_tokens == 0
+
+
+def test_nvidia_embed_rejects_dimension_mismatch_and_bad_count() -> None:
+    provider = _nvidia(lambda request: httpx.Response(200, json={"data": [{"embedding": [0.1, 0.2]}]}))
+    with pytest.raises(AIProviderError, match="dimension mismatch"):
+        provider.embed(["x"])
+
+    provider = _nvidia(
+        lambda request: httpx.Response(200, json={"data": [{"embedding": "not-a-list"}]})
+    )
+    with pytest.raises(AIProviderError, match="dimension mismatch"):
+        provider.embed(["x"])
+
+    provider = _nvidia(lambda request: httpx.Response(200, json={"data": []}))
+    with pytest.raises(AIProviderError, match="unexpected number of embeddings"):
+        provider.embed(["x"])
+
+
+def test_nvidia_requires_api_key() -> None:
+    with pytest.raises(AIProviderError, match="NVIDIA_API_KEY"):
+        _nvidia(lambda request: httpx.Response(200), api_key="")
+
+
+def test_nvidia_generate_payload_and_response() -> None:
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer test-key"
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": ' {"answer": "ok"} '},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 123, "completion_tokens": 45},
+            },
+        )
+
+    provider = _nvidia(handler)
+    result = provider.generate(
+        "system rules",
+        "user question",
+        json_schema=SCHEMA,
+        max_tokens=256,
+        temperature=0.0,
+        seed=42,
+        num_ctx=4096,
+    )
+    assert result.text == '{"answer": "ok"}'
+    assert result.prompt_tokens == 123 and result.completion_tokens == 45
+    payload = seen[0]
+    assert payload["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    system_content = payload["messages"][0]["content"]
+    assert payload["messages"][0]["role"] == "system"
+    assert system_content.startswith("system rules")
+    assert "JSON Schema" in system_content and '"answer"' in system_content
+    assert payload["messages"][1] == {"role": "user", "content": "user question"}
+    assert payload["temperature"] == 0.0
+    assert payload["max_tokens"] == 256
+    assert payload["seed"] == 42
+    assert payload["stream"] is False
+    assert payload["response_format"] == {"type": "json_object"}
+    assert payload["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_nvidia_generate_can_enable_thinking() -> None:
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": '{"answer": "ok"}'}}]}
+        )
+
+    provider = _nvidia(handler, disable_thinking=False)
+    result = provider.generate(
+        "s", "u", json_schema=SCHEMA, max_tokens=10, temperature=0, seed=1, num_ctx=2048
+    )
+    assert result.text == '{"answer": "ok"}'
+    assert result.prompt_tokens == 0 and result.completion_tokens == 0
+    assert "chat_template_kwargs" not in seen[0]
+
+
+def test_nvidia_generate_error_paths() -> None:
+    no_choices = _nvidia(lambda request: httpx.Response(200, json={"choices": []}))
+    with pytest.raises(AIProviderError, match="no choices"):
+        no_choices.generate("s", "u", json_schema=SCHEMA, max_tokens=10, temperature=0, seed=1, num_ctx=1)
+
+    empty = _nvidia(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": "  "}, "finish_reason": "length"},
+                ]
+            },
+        )
+    )
+    with pytest.raises(AIProviderError, match="empty response \\(finish_reason=length\\)"):
+        empty.generate("s", "u", json_schema=SCHEMA, max_tokens=10, temperature=0, seed=1, num_ctx=1)
+
+    bad_choice = _nvidia(lambda request: httpx.Response(200, json={"choices": ["not-an-object"]}))
+    with pytest.raises(AIProviderError, match="empty response \\(finish_reason=unknown\\)"):
+        bad_choice.generate("s", "u", json_schema=SCHEMA, max_tokens=10, temperature=0, seed=1, num_ctx=1)
+
+
+def test_nvidia_retries_on_429_then_succeeds(monkeypatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.ai.nvidia.time.sleep", lambda seconds: sleeps.append(seconds))
+    responses = [
+        httpx.Response(429, headers={"retry-after": "1"}, text="rate limited"),
+        httpx.Response(503, text="unavailable"),
+        httpx.Response(200, json={"data": [{"embedding": [1.0, 2.0, 3.0]}]}),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return responses.pop(0)
+
+    result = _nvidia(handler).embed(["x"])
+    assert result.vectors == [[1.0, 2.0, 3.0]]
+    assert sleeps == [1.0, 2.0]
+
+
+def test_nvidia_retries_timeouts_then_succeeds(monkeypatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.ai.nvidia.time.sleep", lambda seconds: sleeps.append(seconds))
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ReadTimeout("too slow")
+        return httpx.Response(200, json={"data": [{"embedding": [1.0, 2.0, 3.0]}]})
+
+    result = _nvidia(handler).embed(["x"])
+    assert result.vectors == [[1.0, 2.0, 3.0]]
+    assert calls["n"] == 2
+    assert sleeps == [1.0]
+
+
+def test_nvidia_gives_up_after_retries_and_reports_errors(monkeypatch) -> None:
+    monkeypatch.setattr("app.ai.nvidia.time.sleep", lambda seconds: None)
+    calls = {"n": 0}
+
+    def always_503(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(503, text="overloaded")
+
+    with pytest.raises(AIProviderError, match="HTTP 503"):
+        _nvidia(always_503).embed(["x"])
+    assert calls["n"] == 3
+
+    def network_error(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("dns failure")
+
+    with pytest.raises(AIProviderError, match="failed after retries: network error"):
+        _nvidia(network_error).embed(["x"])
+
+
+def test_nvidia_http_and_shape_errors_become_provider_errors() -> None:
+    with pytest.raises(AIProviderError, match="HTTP 401"):
+        _nvidia(lambda request: httpx.Response(401, text="bad key")).embed(["x"])
+
+    with pytest.raises(AIProviderError, match="invalid JSON"):
+        _nvidia(lambda request: httpx.Response(200, text="not json")).embed(["x"])
+
+    with pytest.raises(AIProviderError, match="Unexpected NVIDIA response shape"):
+        _nvidia(lambda request: httpx.Response(200, json=["not", "an", "object"])).embed(["x"])
+
+
 # --------------------------------------------------------------------------- factory
 
 
@@ -377,3 +630,17 @@ def test_build_provider_selects_provider_from_settings() -> None:
     )
     assert isinstance(gemini, GeminiProvider) and gemini.llm_model == "gemini-2.5-flash-lite"
     gemini.close()
+
+    with pytest.raises(AIProviderError, match="NVIDIA_API_KEY"):
+        build_provider(
+            Settings(_env_file=None, ai_provider="nvidia", nvidia_api_key="", admin_api_key="x" * 30)
+        )
+    nvidia = build_provider(
+        Settings(_env_file=None, ai_provider="nvidia", nvidia_api_key="nv-test", admin_api_key="x" * 30)
+    )
+    assert isinstance(nvidia, NvidiaProvider) and isinstance(nvidia, AIProvider)
+    assert nvidia.llm_model == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert nvidia.embed_model == "nvidia/nemotron-3.5-embed-1b"
+    assert nvidia.embedding_dim == 768
+    assert nvidia.disable_thinking is True
+    nvidia.close()

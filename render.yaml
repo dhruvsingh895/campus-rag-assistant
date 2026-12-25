@@ -30,8 +30,9 @@ services:
       # Render generates a strong value; copy it from the dashboard to upload documents.
       - key: ADMIN_API_KEY
         generateValue: true
-      # Public hosting uses the Gemini free tier because free instances have no GPU for Ollama.
+      # Public hosting defaults to the Gemini free tier because free instances have no GPU for Ollama.
       # The Gemini path is implemented and unit-tested with mocks only - see README limitations.
+      # Optional third provider: set AI_PROVIDER=nvidia and add NVIDIA_API_KEY (see docs/DEPLOYMENT.md).
       - key: AI_PROVIDER
         value: gemini
       - key: GEMINI_API_KEY

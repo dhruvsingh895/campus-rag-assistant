@@ -6,6 +6,7 @@ from functools import lru_cache
 
 from app.ai.base import AIProvider, AIProviderError, EmbeddingResult, GenerationResult
 from app.ai.gemini import GeminiProvider
+from app.ai.nvidia import NvidiaProvider
 from app.ai.ollama import OllamaProvider
 from app.config import Settings, get_settings
 
@@ -30,6 +31,17 @@ def build_provider(settings: Settings) -> AIProvider:
             embedding_dim=settings.embedding_dim,
             llm_timeout_seconds=settings.llm_timeout_seconds,
         )
+    if settings.ai_provider == "nvidia":
+        return NvidiaProvider(
+            api_key=settings.nvidia_api_key,
+            base_url=settings.nvidia_base_url,
+            llm_model=settings.nvidia_llm_model,
+            embed_model=settings.nvidia_embed_model,
+            embedding_dim=settings.embedding_dim,
+            llm_timeout_seconds=settings.llm_timeout_seconds,
+            embed_timeout_seconds=settings.embed_timeout_seconds,
+            disable_thinking=settings.nvidia_disable_thinking,
+        )
     raise AIProviderError(f"Unsupported AI_PROVIDER: {settings.ai_provider!r}")
 
 
@@ -45,6 +57,7 @@ __all__ = [
     "EmbeddingResult",
     "GenerationResult",
     "GeminiProvider",
+    "NvidiaProvider",
     "OllamaProvider",
     "build_provider",
     "get_ai_provider",

@@ -65,6 +65,13 @@ services:
       OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
       OLLAMA_DISABLE_THINKING: "true"
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_LLM_MODEL: ${GEMINI_LLM_MODEL:-gemini-2.5-flash-lite}
+      GEMINI_EMBED_MODEL: ${GEMINI_EMBED_MODEL:-gemini-embedding-001}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      NVIDIA_LLM_MODEL: ${NVIDIA_LLM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
+      NVIDIA_EMBED_MODEL: ${NVIDIA_EMBED_MODEL:-nvidia/nemotron-3.5-embed-1b}
+      NVIDIA_DISABLE_THINKING: ${NVIDIA_DISABLE_THINKING:-true}
       EMBEDDING_DIM: "768"
       CHUNK_SIZE_TOKENS: ${CHUNK_SIZE_TOKENS:-300}
       CHUNK_OVERLAP_TOKENS: ${CHUNK_OVERLAP_TOKENS:-40}

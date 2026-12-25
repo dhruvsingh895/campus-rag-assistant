@@ -124,7 +124,7 @@ in documents; admin operations are protected.
 **Test steps.**
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -m pytest -q            # 154 tests
+.\.venv\Scripts\python.exe -m pytest -q            # 166 tests (154 at Stage 7; NVIDIA tests added later)
 .\.venv\Scripts\ruff.exe check app tests           # lint
 ```
 Manual: start the API, upload `sample_docs/library_services.txt` with and without
@@ -323,7 +323,8 @@ npm run dev       # http://localhost:5173 with /api proxied to 127.0.0.1:8000
 
 **Plan.**
 - Backend: pytest against a real pgvector Postgres (`rag_test` database) with a fake AI provider
-  only; 154 tests, 95% line coverage excluding `app/main.py`; ruff (E,F,I,B,UP).
+  only; 154 tests at this stage (166 after the NVIDIA provider addendum), 95% line coverage
+  excluding `app/main.py`; ruff (E,F,I,B,UP).
 - Frontend: Vitest + Testing Library (33 tests), strict TypeScript typecheck, production build.
 - GitHub Actions `.github/workflows/ci.yml`: three jobs — backend (service container
   `pgvector/pgvector:pg17`, ruff, pytest with coverage, evaluation-set validation), frontend
@@ -360,6 +361,7 @@ Push to GitHub and watch the CI workflow finish green.
 - `render.yaml` blueprint for API + pgvector Postgres on Render using Gemini; hosted Postgres
   URL normalization (`postgres://` → `postgresql+psycopg://`); `TRUST_PROXY_HEADERS=true` only
   behind Render; `ADMIN_API_KEY` generated, `GEMINI_API_KEY` and `CORS_ORIGINS` secret.
+  (A third optional provider, NVIDIA NIM, was added in the addendum below.)
 - `scripts/seed_docs.py` uploads the sample corpus to any running instance; `docs/DEPLOYMENT.md`
   walks through local Docker and cloud deployment with caveats.
 - README with architecture diagram, quickstart, API, evaluation results, design decisions, and
@@ -389,3 +391,66 @@ metrics separately if desired.
 2. Walk through the request path for `POST /api/ask` from browser to database and back
    (nginx proxy, FastAPI dependency, slowapi rate limit, retrieval, LLM call, validation,
    logging) and name the first place you would look if p95 latency doubled after a deploy.
+
+---
+
+## Addendum — Optional NVIDIA NIM provider
+
+**Goal.** Add NVIDIA NIM as a third `AI_PROVIDER=nvidia` option alongside Ollama and Gemini without
+changing the citation/refusal contract, provider interface, or the 768-dimensional pgvector schema.
+
+**Implementation.**
+- `backend/app/ai/nvidia.py` implements `NvidiaProvider`:
+  - `POST /chat/completions` with Bearer auth, `response_format={"type":"json_object"}`,
+    `chat_template_kwargs.enable_thinking=false`, and schema instructions passed in the system
+    prompt (the existing server-side JSON parser and verbatim-citation validator do the strict
+    checks).
+  - `POST /embeddings` with `input_type=query` or `passage`, `modality=text`,
+    `embedding_type=float`, `encoding_format=float`, `dimensions=768`, `truncate=END`; batches up
+    to 32 inputs and rejects responses whose vector length is not 768.
+  - Retries 429/5xx responses and network/timeout errors with capped backoff; surfaces clean
+    `AIProviderError` messages (no stack traces to clients, no keys logged).
+- `Settings` fields: `NVIDIA_API_KEY`, `NVIDIA_BASE_URL`, `NVIDIA_LLM_MODEL`
+  (`nvidia/nemotron-3.5-lightning-30b-a3b`), `NVIDIA_EMBED_MODEL`
+  (`nvidia/nemotron-3.5-embed-1b`), and `NVIDIA_DISABLE_THINKING`; factory wiring in
+  `backend/app/ai/__init__.py`, Compose env passthrough, and `.env.example` documentation.
+- The key is server-side only; it is never exposed to the React build or the static GitHub Pages
+  demo.
+
+**Verification.**
+- 12 new mocked provider tests cover payloads, auth header, `query` vs `passage` input types,
+  batching, dimension mismatch, retries/backoff, error paths, and factory selection. Provider and
+  config tests (40) passed locally without a database; the full backend suite collects 166 tests.
+  New module coverage in the provider test run is 100% (`app/ai/nvidia.py`, 99 statements).
+- Live smoke test (25 Dec 2026): `nvidia/nemotron-3.5-lightning-30b-a3b` returned a valid cited
+  attendance answer and the exact refusal for an out-of-scope question. NVIDIA's embedding endpoint
+  returned HTTP 400 `DEGRADED function cannot be invoked` for `nvidia/nemotron-3.5-embed-1b` and
+  HTTP 504 for the 8B model, so embeddings and the full ingest/retrieve pipeline remain
+  mock-tested only. No NVIDIA quality or latency metrics are claimed.
+
+**Trade-offs.**
+- Dynamic-dimension embeddings preserve the existing `vector(768)` column and HNSW index without a
+  schema migration, but NVIDIA vectors are in a different space from Ollama/Gemini vectors, so any
+  provider switch still requires a fresh database or full re-ingest.
+- A hosted API avoids needing a local GPU, at the cost of API-key management, rate limits, model
+  availability risk (`DEGRADED`/504 observed during the smoke test), and no guarantee that the free
+  tier remains $0.
+
+**Test steps.**
+```powershell
+# Provider/config tests without a database
+$env:PYTHONPATH = 'backend'
+cd backend
+.\.venv\Scripts\python.exe -m pytest tests\test_providers.py tests\test_config.py --noconftest -q
+# Full suite in CI or with local pgvector Postgres
+.\.venv\Scripts\ruff.exe check app tests
+.\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing
+```
+
+**Interview questions.**
+1. Why does the NVIDIA adapter send `dimensions=768` instead of accepting the model's native 2048
+   dimensions, and what breaks if someone changes `EMBEDDING_DIM` without migrating the database?
+2. Why is the API key kept in the backend environment while the GitHub Pages demo has no key at
+   all? What would go wrong if a `VITE_` variable contained the key?
+3. How do retries interact with rate limits and idempotency for `/embeddings` and
+   `/chat/completions`? Which failures should be retried versus surfaced immediately?

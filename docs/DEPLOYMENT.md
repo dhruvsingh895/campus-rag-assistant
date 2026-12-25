@@ -8,24 +8,30 @@ PDF/TXT (no LLM, no network). It has **no live backend**; live questions about t
 server-side uploads, deletes, and feedback are disabled with visible notices. See
 [section 0](#0-github-pages-static-demo-live-no-backend).
 
-The **full live backend is not deployed yet**. This session had no hosting account tokens or Gemini
-API key, so the cloud walkthrough below has not been executed against a real cloud account.
-Everything in the "Local Docker Compose" section uses images/config in this repo; the cloud
-walkthrough is written from the provider documentation and should be treated as instructions, not
-as a verified live deployment.
+The **full live backend is not deployed yet**. This session had no hosting account tokens, so the
+cloud walkthrough below has not been executed against a real cloud account. Everything in the
+"Local Docker Compose" and "Optional NVIDIA NIM provider" sections uses images/config in this repo;
+the cloud walkthrough is written from the provider documentation and should be treated as
+instructions, not as a verified live deployment.
 
-Three hosting shapes are supported:
+An optional third provider, **NVIDIA NIM** (`AI_PROVIDER=nvidia`), was added after the original
+build. Its chat adapter was smoke-tested live (one valid cited answer and one exact refusal), but
+NVIDIA's embedding endpoint returned upstream `DEGRADED`/`504` errors at verification time, so its
+full ingest/retrieval path remains mock-tested only. See [section 2](#2-optional-nvidia-nim-provider-api-key).
+
+Four hosting shapes are supported:
 
 | Path | LLM / embeddings | Cost | When to use |
 | --- | --- | --- | --- |
 | GitHub Pages static demo | none (recorded Ollama responses + browser-only extractive file preview) | $0 | Public link showing the real UI, recorded citations/refusals, local file preview, no backend |
 | Local + Docker Compose | Ollama `qwen3:4b` + `nomic-embed-text` | $0 (your CPU/GPU) | Live demo on your machine, offline |
+| Local backend + NVIDIA NIM API | `nvidia/nemotron-3.5-lightning-30b-a3b` + `nvidia/nemotron-3.5-embed-1b` (768 dims requested) | Free tier subject to NVIDIA rate limits and terms; not guaranteed to stay $0 | Trying a hosted API without deploying the backend yourself |
 | Public cloud | Gemini free tier `gemini-2.5-flash-lite` + `gemini-embedding-001` | $0 within free-tier quotas | Sharing a live link from a free host without a GPU |
 
-> **Important:** dense embeddings from Ollama (`nomic-embed-text`) and Gemini
-> (`gemini-embedding-001`) live in different vector spaces even though both are 768-dimensional.
-> Never mix them in one database. Start with a fresh database (or delete all documents and
-> re-ingest) whenever `AI_PROVIDER` changes.
+> **Important:** dense embeddings from Ollama (`nomic-embed-text`), Gemini
+> (`gemini-embedding-001`), and NVIDIA (`nvidia/nemotron-3.5-embed-1b` truncated to 768 dims) live
+> in different vector spaces even though all are 768-dimensional. Never mix them in one database.
+> Start with a fresh database (or delete all documents and re-ingest) whenever `AI_PROVIDER` changes.
 
 ---
 
@@ -113,13 +119,54 @@ Notes:
 
 ---
 
-## 2. Public cloud on Render (API + Postgres) with Gemini
+## 2. Optional NVIDIA NIM provider (API key)
+
+`AI_PROVIDER=nvidia` calls NVIDIA's OpenAI-compatible hosted API
+(`https://integrate.api.nvidia.com/v1`). Put the key **only** in the backend's local `.env` or
+server environment — never in a `VITE_*` frontend variable, a committed file, or browser storage:
+
+```dotenv
+AI_PROVIDER=nvidia
+NVIDIA_API_KEY=<your NVIDIA API key>
+NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
+NVIDIA_LLM_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+NVIDIA_EMBED_MODEL=nvidia/nemotron-3.5-embed-1b
+NVIDIA_DISABLE_THINKING=true
+EMBEDDING_DIM=768
+```
+
+- **Chat:** `POST /chat/completions` with Bearer auth, `response_format={"type":"json_object"}`,
+  and `chat_template_kwargs={"enable_thinking": false}` so reasoning-capable Nemotron models return
+  the answer JSON directly instead of spending the token budget on hidden reasoning. The existing
+  server-side parser and verbatim-citation validator are unchanged.
+- **Embeddings:** `POST /embeddings` with `input_type=query` for questions and `passage` for
+  documents, `embedding_type=float`, `dimensions=768`, `truncate=END`, batched up to 32 inputs.
+  Nemotron 3.5 Embed supports dynamic dimensions (128–2048 for the 1B model), which keeps the
+  existing PostgreSQL `vector(768)` column and HNSW index schema intact. The adapter raises a clear
+  dimension-mismatch error if a response does not contain 768 values.
+- **Vector spaces:** NVIDIA embeddings are not compatible with Ollama or Gemini embeddings. Start
+  with a fresh database (or clear all documents and re-ingest) when switching to or from
+  `AI_PROVIDER=nvidia`.
+- **Live status (25 Dec 2026):** a local smoke test against the real NVIDIA API returned one valid
+  cited answer and one exact refusal from `nvidia/nemotron-3.5-lightning-30b-a3b`. Embedding calls
+  returned HTTP 400 `DEGRADED function cannot be invoked` for
+  `nvidia/nemotron-3.5-embed-1b` and HTTP 504 for the 8B model, so the full NVIDIA ingest/retrieve
+  pipeline was **not** verified live; the embedding request/response contract is covered by mocked
+  unit tests. Confirm the embedding endpoint succeeds for your account before relying on this
+  provider end-to-end.
+- **Costs and keys:** NVIDIA's API has free-tier rate limits and terms that can change; it is not
+  guaranteed to remain $0. The key is sent only in the `Authorization` header and is never logged.
+  Rotate any key that was pasted into chat, logs, or a commit, and keep `.env` gitignored.
+
+---
+
+## 3. Public cloud on Render (API + Postgres) with Gemini
 
 The repository includes [`render.yaml`](../render.yaml) as a starting Blueprint for the backend
 and a pgvector-enabled PostgreSQL database. The frontend is a static Vite build and can be hosted
 on Render's static sites, Vercel, Netlify, or Cloudflare Pages.
 
-### 2.1 Backend + database (Render Blueprint)
+### 3.1 Backend + database (Render Blueprint)
 
 1. Push this repository to GitHub.
 2. In Render: **New → Blueprint**, pick the repo. Render creates:
@@ -127,7 +174,7 @@ on Render's static sites, Vercel, Netlify, or Cloudflare Pages.
    - `campus-rag-api` (Docker web service from `backend/Dockerfile`)
 3. Fill the secret env vars marked `sync: false` in `render.yaml`:
    - `GEMINI_API_KEY` — from Google AI Studio (free tier)
-   - `CORS_ORIGINS` — the frontend origin from step 2.2, e.g. `https://campus-rag-web.onrender.com`
+   - `CORS_ORIGINS` — the frontend origin from step 3.2, e.g. `https://campus-rag-web.onrender.com`
 4. Copy the generated `ADMIN_API_KEY` from the service's Environment tab.
 5. Wait for the health check `GET /api/health` to pass, then seed the sample corpus:
 
@@ -139,9 +186,12 @@ on Render's static sites, Vercel, Netlify, or Cloudflare Pages.
 `render.yaml` already sets `APP_ENV=production` (which forces an admin key of at least 24
 characters), `AI_PROVIDER=gemini`, `EMBEDDING_DIM=768`, `TRUST_PROXY_HEADERS=true`, and
 `RERANK_ENABLED=false`. `backend/app/config.py` rewrites Render's `postgresql://` connection
-string to `postgresql+psycopg://`.
+string to `postgresql+psycopg://`. To try NVIDIA NIM instead, change `AI_PROVIDER` to `nvidia`, add
+`NVIDIA_API_KEY` as a secret, and set the `NVIDIA_LLM_MODEL` / `NVIDIA_EMBED_MODEL` variables
+described in section 2; the blueprint keeps Gemini as its default because NVIDIA's embedding
+endpoint was not verified live. Switching providers requires a fresh database or re-ingest.
 
-### 2.2 Frontend (static hosting)
+### 3.2 Frontend (static hosting)
 
 The frontend reads the API origin at **build time** from `VITE_API_BASE_URL` (see
 `frontend/.env.example`). Empty means "same origin" (used by Docker Compose's nginx proxy). Keep
@@ -159,7 +209,7 @@ On Render static sites, use the same settings (`npm ci && npm run build`, publis
 Then go back to the backend service and set `CORS_ORIGINS` to the frontend URL, exactly with
 scheme and no trailing slash.
 
-### 2.3 Post-deploy checklist
+### 3.3 Post-deploy checklist
 
 - [ ] `GET https://<api>/api/health` returns `"status":"ok"` with `"provider":"gemini"`.
 - [ ] Frontend loads, health badge shows "API online".
@@ -174,7 +224,7 @@ scheme and no trailing slash.
 - [ ] Run the same evaluation questions against the cloud deployment if you want measured
       Gemini numbers. **Do not reuse the local Ollama metrics as Gemini metrics.**
 
-### 2.4 Free-tier caveats to expect
+### 3.4 Free-tier caveats to expect
 
 - **Cold starts:** free web services spin down after inactivity; the first request can take
   30–60+ seconds.
@@ -182,6 +232,10 @@ scheme and no trailing slash.
   enforced by Google. The provider retries 429/5xx responses with backoff, then surfaces a clean
   502 from the API. The provider was unit-tested with mocked HTTP only; no live Gemini call was
   made while building this repo.
+- **NVIDIA NIM quotas and availability:** NVIDIA's free tier has rate limits and terms that may
+  change, and hosted models can be marked `DEGRADED` or return 504. The provider retries 429/5xx
+  and network errors with backoff before surfacing a clean 502; the full ingest path was not
+  live-verified because the embedding endpoint was degraded during the smoke test.
 - **Ephemeral disk:** the container filesystem is wiped on deploy/restart. Document rows and
   chunks live in Postgres, so answers keep working after a restart, but the stored copies in
   `/data/uploads` do not. Re-run `scripts/seed_docs.py` after pointing at a fresh database.
@@ -195,12 +249,15 @@ scheme and no trailing slash.
 
 ---
 
-## 3. Troubleshooting
+## 4. Troubleshooting
 
 | Symptom | Likely cause |
 | --- | --- |
 | `value is not a valid URL` / connection refused to Postgres | `DATABASE_URL` still uses the local `localhost:5433` value; set the hosted URL |
 | `Gemini request failed` / HTTP 502 | Missing or invalid `GEMINI_API_KEY`, or free-tier quota exhausted |
+| `NVIDIA_API_KEY is required` / HTTP 502 | `AI_PROVIDER=nvidia` without a key, or invalid/restricted `NVIDIA_API_KEY` |
+| `NVIDIA returned HTTP 400: ... DEGRADED function cannot be invoked` | NVIDIA's hosted embedding model is temporarily unavailable; retry later or switch provider and re-ingest |
+| `Embedding dimension mismatch: expected 768` | `NVIDIA_EMBED_MODEL` does not support `dimensions=768`; use `nvidia/nemotron-3.5-embed-1b` (or another dynamic-dimension model) |
 | Browser shows CORS error | `CORS_ORIGINS` does not exactly match the frontend origin |
 | Upload returns 401 | `X-Admin-Key` header does not match `ADMIN_API_KEY` |
 | Answers cite wrong/irrelevant content after switching providers | Old embeddings from another provider remain in the DB; clear documents and re-ingest |

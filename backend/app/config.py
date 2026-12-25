@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     admin_api_key: str = "change-me-to-a-long-random-string"
 
     # AI provider
-    ai_provider: Literal["ollama", "gemini"] = "ollama"
+    ai_provider: Literal["ollama", "gemini", "nvidia"] = "ollama"
     ollama_base_url: str = "http://localhost:11434"
     ollama_llm_model: str = "qwen3:4b"
     ollama_embed_model: str = "nomic-embed-text"
@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_llm_model: str = "gemini-2.5-flash-lite"
     gemini_embed_model: str = "gemini-embedding-001"
+    nvidia_api_key: str = ""
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_llm_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    nvidia_embed_model: str = "nvidia/nemotron-3.5-embed-1b"
+    nvidia_disable_thinking: bool = True
     embedding_dim: int = 768
 
     # Retrieval / generation
