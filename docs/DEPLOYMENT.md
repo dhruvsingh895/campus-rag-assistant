@@ -1,46 +1,157 @@
 # Deployment guide (free tier)
 
-**Status:** a **static GitHub Pages showcase** is live at
-<https://dhruvsingh895.github.io/campus-rag-assistant/>. It is built with `VITE_DEMO_MODE=true`: it
-replays real recorded answers, citations, and refusals from the local Ollama run, shows a snapshot
-of the 8 sample documents, and offers a **browser-only extractive preview** for a locally chosen
-PDF/TXT (no LLM, no network). It has **no live backend**; live questions about the shared corpus,
-server-side uploads, deletes, and feedback are disabled with visible notices. See
-[section 0](#0-github-pages-static-demo-live-no-backend).
+**Current status (26 Dec 2026):** the GitHub Pages site at
+<https://dhruvsingh895.github.io/campus-rag-assistant/> is deployed in **live mode**
+(`VITE_DEMO_MODE=false` via the repository variable `VITE_API_BASE_URL`). It calls a FastAPI +
+PostgreSQL/pgvector backend running on the development PC and exposed through a temporary Cloudflare
+Quick Tunnel. Chat uses NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`); embeddings use local
+FastEmbed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768 dims) because NVIDIA's hosted embedding endpoint
+returned `DEGRADED`/`404` errors. `NVIDIA_API_KEY` stays only in the backend `.env`; no API key is in
+the Pages bundle.
 
-The **full live backend is not deployed yet**. This session had no hosting account tokens, so the
-cloud walkthrough below has not been executed against a real cloud account. Everything in the
-"Local Docker Compose" and "Optional NVIDIA NIM provider" sections uses images/config in this repo;
-the cloud walkthrough is written from the provider documentation and should be treated as
-instructions, not as a verified live deployment.
+This is **not permanent cloud hosting**: the PC and `cloudflared` process must stay online, a Quick
+Tunnel has no uptime guarantee, and its URL changes on restart (update the repository variable and
+redeploy). If `VITE_API_BASE_URL` is unset, the same workflow publishes the read-only **static demo**
+with recorded Ollama answers and browser-only file preview. The exact live setup, verification
+checks, and caveats are in
+[section 0](#0-github-pages-live-quick-tunnel-mode--static-fallback).
 
-An optional third provider, **NVIDIA NIM** (`AI_PROVIDER=nvidia`), was added after the original
-build. Its chat adapter was smoke-tested live (one valid cited answer and one exact refusal), but
-NVIDIA's embedding endpoint returned upstream `DEGRADED`/`504` errors at verification time, so its
-full ingest/retrieval path remains mock-tested only. See [section 2](#2-optional-nvidia-nim-provider-api-key).
+No cloud hosting credentials (Render, etc.) or Gemini key were provided, so the Render/Gemini
+walkthrough below is still written from provider documentation and has not been executed against a
+cloud account. Everything in the "Local Docker Compose" and "Optional NVIDIA NIM provider" sections
+uses images/config in this repo. The Gemini provider is unit-tested with mocks only. The NVIDIA chat
+adapter works live, but NVIDIA's hosted embedding endpoint was degraded during verification, so the
+live pipeline uses local FastEmbed embeddings rather than NVIDIA embeddings.
 
-Four hosting shapes are supported:
+Five hosting shapes are supported:
 
 | Path | LLM / embeddings | Cost | When to use |
 | --- | --- | --- | --- |
-| GitHub Pages static demo | none (recorded Ollama responses + browser-only extractive file preview) | $0 | Public link showing the real UI, recorded citations/refusals, local file preview, no backend |
+| GitHub Pages live -> Quick Tunnel -> local backend (currently deployed) | NVIDIA NIM `nvidia/nemotron-3.5-lightning-30b-a3b` + local FastEmbed `nomic-ai/nomic-embed-text-v1.5-Q` (768 dims) | NVIDIA free tier subject to rate limits/terms; local PC + tunnel; not guaranteed $0 | Live Pages demo without cloud credentials; requires this PC online |
+| GitHub Pages static demo fallback | none (recorded Ollama responses + browser-only extractive file preview) | $0 | Public link showing the real UI, recorded citations/refusals, local file preview, no backend |
 | Local + Docker Compose | Ollama `qwen3:4b` + `nomic-embed-text` | $0 (your CPU/GPU) | Live demo on your machine, offline |
-| Local backend + NVIDIA NIM API | `nvidia/nemotron-3.5-lightning-30b-a3b` + `nvidia/nemotron-3.5-embed-1b` (768 dims requested) | Free tier subject to NVIDIA rate limits and terms; not guaranteed to stay $0 | Trying a hosted API without deploying the backend yourself |
+| Local backend + NVIDIA NIM API | `nvidia/nemotron-3.5-lightning-30b-a3b` + `nvidia/nemotron-3.5-embed-1b` (768 dims requested) | Free tier subject to NVIDIA rate limits and terms; not guaranteed to stay $0 | Trying NVIDIA hosted embeddings + chat without deploying the backend yourself |
 | Public cloud | Gemini free tier `gemini-2.5-flash-lite` + `gemini-embedding-001` | $0 within free-tier quotas | Sharing a live link from a free host without a GPU |
 
 > **Important:** dense embeddings from Ollama (`nomic-embed-text`), Gemini
-> (`gemini-embedding-001`), and NVIDIA (`nvidia/nemotron-3.5-embed-1b` truncated to 768 dims) live
-> in different vector spaces even though all are 768-dimensional. Never mix them in one database.
-> Start with a fresh database (or delete all documents and re-ingest) whenever `AI_PROVIDER` changes.
+> (`gemini-embedding-001`), NVIDIA (`nvidia/nemotron-3.5-embed-1b` truncated to 768 dims), and
+> FastEmbed (`nomic-ai/nomic-embed-text-v1.5-Q`) live in different vector spaces even though all are
+> 768-dimensional. Never mix them in one database. Start with a fresh database (or delete all
+> documents and re-ingest) whenever `AI_PROVIDER`, `EMBEDDING_BACKEND`, or an embedding model
+> changes.
 
 ---
 
-## 0. GitHub Pages static demo (live, no backend)
+## 0. GitHub Pages live (Quick Tunnel) mode + static fallback
 
 **Live URL:** <https://dhruvsingh895.github.io/campus-rag-assistant/>
 
-This is a static showcase of the real React UI with recorded answers and a browser-only file
-preview, not a hosted RAG backend:
+[`.github/workflows/pages.yml`](../.github/workflows/pages.yml) picks the mode at build time from the
+repository variable `VITE_API_BASE_URL` (never put API keys in `VITE_*` variables):
+
+- **Variable set (current live mode):** builds with `VITE_API_BASE_URL=<origin>` and
+  `VITE_DEMO_MODE=false`. The React UI calls the real API over HTTPS for health, documents, live
+  questions, document-scoped questions, feedback, and Ask-tab/Admin uploads and deletes when the
+  admin key is entered. The NVIDIA key never reaches the browser; the admin key is held in the
+  browser's `sessionStorage` only after an admin enters it.
+- **Variable unset (static fallback):** builds with `VITE_DEMO_MODE=true`, so no live API calls are
+  made. See [section 0.2](#02-static-demo-fallback).
+
+### 0.1 Current live setup: local backend + Cloudflare Quick Tunnel
+
+The public Pages build currently points at a local FastAPI server exposed by a temporary Cloudflare
+Quick Tunnel. It uses PostgreSQL 17 + pgvector on localhost, NVIDIA NIM for chat, and local FastEmbed
+ONNX embeddings (no NVIDIA embedding calls). This avoids needing Render/Gemini credentials, but it
+is a temporary single-machine setup, not permanent hosting.
+
+Verified live on 26 Dec 2026 through the tunnel:
+
+- `GET /api/health` returned `status: ok`, `provider: nvidia+fastembed`, `documents: 8` (the seeded
+  sample corpus).
+- A seeded-corpus question returned a cited answer with filename, page, and verbatim quote; an
+  out-of-scope question returned exactly `I couldn't find this in the documents.`
+- CORS preflight and `POST /api/ask` succeeded with `Origin: https://dhruvsingh895.github.io`.
+- Upload without `X-Admin-Key` returned 401; upload with the admin key returned 201; a
+  document-scoped `/api/ask` returned a cited answer quoting the uploaded file; delete returned 204
+  and the document count was restored to 8.
+- A production live-mode frontend build embedded the tunnel origin, omitted the static-demo
+  banner, and did not contain `NVIDIA_API_KEY` or `ADMIN_API_KEY`.
+
+Setup from the repo root on the PC (`.env` is gitignored):
+
+1. Start PostgreSQL 17 + pgvector and point `DATABASE_URL` at it (this session used the default
+   `postgresql+psycopg://rag:rag@localhost:5433/rag`).
+2. Configure `.env`:
+
+   ```dotenv
+   APP_ENV=production
+   DATABASE_URL=postgresql+psycopg://rag:rag@localhost:5433/rag
+   ADMIN_API_KEY=<at least 24 random characters>
+   AI_PROVIDER=nvidia
+   NVIDIA_API_KEY=<server-side secret>
+   EMBEDDING_BACKEND=fastembed
+   FASTEMBED_EMBED_MODEL=nomic-ai/nomic-embed-text-v1.5-Q
+   FASTEMBED_CACHE_PATH=C:/path/to/backend/data/fastembed
+   EMBEDDING_DIM=768
+   RETRIEVAL_MODE=dense
+   CORS_ORIGINS=http://localhost:5173,http://localhost:8080,https://dhruvsingh895.github.io
+   ```
+
+   `ADMIN_API_KEY` protects uploads/deletes; share it only with people who should manage the
+   index. Rotate any `NVIDIA_API_KEY` that was ever pasted into chat or logs.
+
+3. Start the backend on localhost only, then seed the sample corpus once:
+
+   ```powershell
+   cd backend
+   .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+   # second terminal, from the repo root:
+   backend\.venv\Scripts\python.exe scripts\seed_docs.py --admin-key <ADMIN_API_KEY>
+   ```
+
+4. Expose `http://127.0.0.1:8000` with a Cloudflare Quick Tunnel (download `cloudflared` and run):
+
+   ```powershell
+   cloudflared tunnel --url http://127.0.0.1:8000
+   # copy the https://<random>.trycloudflare.com URL printed in the log
+   ```
+
+5. Point Pages at the tunnel URL and deploy:
+
+   ```powershell
+   gh variable set VITE_API_BASE_URL --repo dhruvsingh895/campus-rag-assistant --body "https://<random>.trycloudflare.com"
+   gh workflow run pages.yml --repo dhruvsingh895/campus-rag-assistant
+   gh run list --repo dhruvsingh895/campus-rag-assistant --workflow pages.yml
+   ```
+
+   Once the Pages run finishes, the live site uses that backend. To revert to the static demo:
+
+   ```powershell
+   gh variable delete VITE_API_BASE_URL --repo dhruvsingh895/campus-rag-assistant
+   gh workflow run pages.yml --repo dhruvsingh895/campus-rag-assistant
+   ```
+
+Caveats of this live setup:
+
+- The PC must stay powered, awake, and online with both `uvicorn` and `cloudflared` running. If the
+  tunnel restarts, the Quick Tunnel URL changes and live requests fail until steps 4-5 are repeated.
+- Quick Tunnels are account-less, have no uptime guarantee, and are subject to Cloudflare's terms;
+  for a durable URL, deploy the backend on a cloud host (section 3) or use a named tunnel/domain
+  with your own Cloudflare account.
+- `TRUST_PROXY_HEADERS` stays `false`, so slowapi sees the local tunnel connection as one client and
+  rate limits are effectively global across visitors. The local `.env` uses `20/minute` for ask and
+  `30/minute` for admin requests. Only enable proxy-header trust behind a proxy you control that
+  overwrites the header.
+- Documents and embeddings live in the local PostgreSQL database and uploads in
+  `backend/data/uploads`; they are not backed up to cloud storage. Re-run `seed_docs.py` on a fresh
+  database.
+- No evaluation metrics have been measured for NVIDIA chat + local FastEmbed embeddings. Do not
+  present the saved Ollama evaluation results as NVIDIA numbers.
+
+### 0.2 Static demo fallback
+
+When `VITE_API_BASE_URL` is unset, GitHub Pages deploys the real React UI as a deliberately
+read-only static showcase with recorded answers and a browser-only file preview:
 
 - [`frontend/src/demoData.generated.ts`](../frontend/src/demoData.generated.ts) is generated by
   [`scripts/build_demo_data.py`](../scripts/build_demo_data.py) from the recorded
@@ -48,10 +159,11 @@ preview, not a hosted RAG backend:
   runs. The generator re-chunks `sample_docs/` at 300/40 tokens with the backend's extractor and
   chunker, verifies every cited quote is verbatim in the exact retrieved chunk, and verifies the
   document list and flagged-chunk counts before writing TypeScript.
-- `.github/workflows/pages.yml` runs `npm ci`, typecheck, and the 33 frontend tests, then builds with
-  `VITE_DEMO_MODE=true` and `VITE_BASE_PATH=/campus-rag-assistant/`, copies `dist/index.html` to
-  `dist/404.html`, and deploys `frontend/dist` with GitHub Pages Actions (`configure-pages`,
-  `upload-pages-artifact`, `deploy-pages`). It runs on `frontend/**` pushes and `workflow_dispatch`.
+- When the variable is unset, `.github/workflows/pages.yml` runs `npm ci`, typecheck, and the 33
+  frontend tests, then builds with `VITE_DEMO_MODE=true`, `VITE_API_BASE_URL=` (empty), and
+  `VITE_BASE_PATH=/campus-rag-assistant/`, copies `dist/index.html` to `dist/404.html`, and deploys
+  `frontend/dist` with GitHub Pages Actions (`configure-pages`, `upload-pages-artifact`,
+  `deploy-pages`). It runs on `frontend/**` pushes, workflow-file pushes, and `workflow_dispatch`.
 - The Pages API was configured once with `build_type=workflow`; repository **Settings → Pages →
   Source** is "GitHub Actions".
 - In the browser, the health badge says **Static demo**, a banner explains that responses were
@@ -81,6 +193,7 @@ preview, not a hosted RAG backend:
 
   ```powershell
   cd frontend
+  $env:VITE_API_BASE_URL=''
   $env:VITE_DEMO_MODE='true'
   $env:VITE_BASE_PATH='/campus-rag-assistant/'
   npm run build
@@ -88,9 +201,10 @@ preview, not a hosted RAG backend:
   # open http://localhost:4173/campus-rag-assistant/
   ```
 
-This static showcase does **not** replace the live deployment below: it cannot answer new questions
-about the shared corpus, upload documents to the shared index, or accept feedback, and it does not
-exercise Gemini or a hosted database. Its local-file Q&A is a browser-only extractive preview.
+The static fallback does **not** replace the live mode above: it cannot answer new questions about
+the shared corpus, upload documents to the shared index, or accept feedback, and it does not
+exercise NVIDIA, Gemini, or a hosted database. Its local-file Q&A is a browser-only extractive
+preview.
 
 ---
 
@@ -119,7 +233,7 @@ Notes:
 
 ---
 
-## 2. Optional NVIDIA NIM provider (API key)
+## 2. Optional NVIDIA NIM provider (API key) + local FastEmbed embeddings
 
 `AI_PROVIDER=nvidia` calls NVIDIA's OpenAI-compatible hosted API
 (`https://integrate.api.nvidia.com/v1`). Put the key **only** in the backend's local `.env` or
@@ -133,30 +247,48 @@ NVIDIA_LLM_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
 NVIDIA_EMBED_MODEL=nvidia/nemotron-3.5-embed-1b
 NVIDIA_DISABLE_THINKING=true
 EMBEDDING_DIM=768
+
+# Embeddings backend: provider (selected provider's API, default) | fastembed (local CPU ONNX).
+# The current live Pages setup uses fastembed because NVIDIA's hosted embedding endpoint is degraded.
+EMBEDDING_BACKEND=provider
+FASTEMBED_EMBED_MODEL=nomic-ai/nomic-embed-text-v1.5-Q
+FASTEMBED_CACHE_PATH=             # empty = FastEmbed default; Docker sets /data/fastembed
 ```
 
 - **Chat:** `POST /chat/completions` with Bearer auth, `response_format={"type":"json_object"}`,
   and `chat_template_kwargs={"enable_thinking": false}` so reasoning-capable Nemotron models return
   the answer JSON directly instead of spending the token budget on hidden reasoning. The existing
   server-side parser and verbatim-citation validator are unchanged.
-- **Embeddings:** `POST /embeddings` with `input_type=query` for questions and `passage` for
-  documents, `embedding_type=float`, `dimensions=768`, `truncate=END`, batched up to 32 inputs.
-  Nemotron 3.5 Embed supports dynamic dimensions (128–2048 for the 1B model), which keeps the
-  existing PostgreSQL `vector(768)` column and HNSW index schema intact. The adapter raises a clear
-  dimension-mismatch error if a response does not contain 768 values.
-- **Vector spaces:** NVIDIA embeddings are not compatible with Ollama or Gemini embeddings. Start
-  with a fresh database (or clear all documents and re-ingest) when switching to or from
-  `AI_PROVIDER=nvidia`.
-- **Live status (25 Dec 2026):** a local smoke test against the real NVIDIA API returned one valid
-  cited answer and one exact refusal from `nvidia/nemotron-3.5-lightning-30b-a3b`. Embedding calls
-  returned HTTP 400 `DEGRADED function cannot be invoked` for
-  `nvidia/nemotron-3.5-embed-1b` and HTTP 504 for the 8B model, so the full NVIDIA ingest/retrieve
-  pipeline was **not** verified live; the embedding request/response contract is covered by mocked
-  unit tests. Confirm the embedding endpoint succeeds for your account before relying on this
-  provider end-to-end.
+- **Embeddings (`EMBEDDING_BACKEND=provider`, default):** `POST /embeddings` with `input_type=query`
+  for questions and `passage` for documents, `embedding_type=float`, `dimensions=768`,
+  `truncate=END`, batched up to 32 inputs. Nemotron 3.5 Embed supports dynamic dimensions
+  (128–2048 for the 1B model), which keeps the existing PostgreSQL `vector(768)` column and HNSW
+  index schema intact. The adapter raises a clear dimension-mismatch error if a response does not
+  contain 768 values.
+- **Embeddings (`EMBEDDING_BACKEND=fastembed`):** `FastEmbedEmbeddingProvider` wraps any chat
+  provider (Ollama, Gemini, or NVIDIA) and computes embeddings locally with FastEmbed/ONNX on CPU
+  using `nomic-ai/nomic-embed-text-v1.5-Q` (768 dims). It adds Nomic's required `search_query: ` /
+  `search_document: ` prefixes, batches inputs, validates vector count and 768 dimensions, reports
+  0 embedding tokens, and makes no embedding API calls after the model is downloaded (~130 MB on
+  first use; cache with `FASTEMBED_CACHE_PATH`; Docker Compose persists `/data/fastembed` in a named
+  volume). Chat generation still goes to `AI_PROVIDER`, and no embedding API key is needed.
+- **Vector spaces:** NVIDIA hosted embeddings, FastEmbed Nomic embeddings, Ollama, and Gemini
+  embeddings are not compatible with one another. Start with a fresh database (or clear all
+  documents and re-ingest) when switching any provider/embedding backend/model.
+- **Live status (26 Dec 2026):** NVIDIA chat works live against the real API
+  (`nvidia/nemotron-3.5-lightning-30b-a3b`: cited answers and exact refusals). NVIDIA's hosted
+  embedding endpoint still returned HTTP 400 `DEGRADED function cannot be invoked` (and HTTP 404 for
+  other listed models at verification time), so hosted NVIDIA embeddings and the full NVIDIA-hosted
+  ingest/retrieve path remain mock-tested only. The working live pipeline therefore uses NVIDIA chat
+  + local FastEmbed embeddings (`provider: nvidia+fastembed`): seeded 8 sample documents and verified
+  a cited answer, the exact refusal, admin upload, document-scoped cited answer, and delete through
+  the public tunnel. No NVIDIA or NVIDIA+FastEmbed quality/latency metrics have been measured.
 - **Costs and keys:** NVIDIA's API has free-tier rate limits and terms that can change; it is not
   guaranteed to remain $0. The key is sent only in the `Authorization` header and is never logged.
   Rotate any key that was pasted into chat, logs, or a commit, and keep `.env` gitignored.
+- **Docker Compose:** passes `EMBEDDING_BACKEND`, `FASTEMBED_EMBED_MODEL`, and
+  `FASTEMBED_CACHE_PATH` (default `/data/fastembed`) to the backend. The default remains `provider`,
+  so existing Compose setups are unchanged unless you opt in.
 
 ---
 
@@ -188,8 +320,10 @@ characters), `AI_PROVIDER=gemini`, `EMBEDDING_DIM=768`, `TRUST_PROXY_HEADERS=tru
 `RERANK_ENABLED=false`. `backend/app/config.py` rewrites Render's `postgresql://` connection
 string to `postgresql+psycopg://`. To try NVIDIA NIM instead, change `AI_PROVIDER` to `nvidia`, add
 `NVIDIA_API_KEY` as a secret, and set the `NVIDIA_LLM_MODEL` / `NVIDIA_EMBED_MODEL` variables
-described in section 2; the blueprint keeps Gemini as its default because NVIDIA's embedding
-endpoint was not verified live. Switching providers requires a fresh database or re-ingest.
+described in section 2; NVIDIA's hosted embedding endpoint was degraded at verification time, so in
+practice you would also need `EMBEDDING_BACKEND=fastembed` (not verified on Render's 512 MB free
+instance). The blueprint keeps Gemini as its default, and switching providers/embedding backends
+requires a fresh database or re-ingest.
 
 ### 3.2 Frontend (static hosting)
 
@@ -244,8 +378,9 @@ scheme and no trailing slash.
 - **Rate limiting:** slowapi keeps counters in memory and the backend runs one worker, so limits
   are per instance. `TRUST_PROXY_HEADERS=true` is only safe because Render overwrites
   `X-Forwarded-For`; leave it `false` elsewhere.
-- **Memory:** `fastembed` + `onnxruntime` are installed in the backend image but the reranker
-  stays disabled on the 512 MB free instance.
+- **Memory:** `fastembed` + `onnxruntime` are installed in the backend image. The reranker stays
+  disabled on the 512 MB free instance, and the opt-in FastEmbed embedding backend (a ~130 MB ONNX
+  model loaded into memory) has not been tested on that instance size.
 
 ---
 
@@ -256,10 +391,12 @@ scheme and no trailing slash.
 | `value is not a valid URL` / connection refused to Postgres | `DATABASE_URL` still uses the local `localhost:5433` value; set the hosted URL |
 | `Gemini request failed` / HTTP 502 | Missing or invalid `GEMINI_API_KEY`, or free-tier quota exhausted |
 | `NVIDIA_API_KEY is required` / HTTP 502 | `AI_PROVIDER=nvidia` without a key, or invalid/restricted `NVIDIA_API_KEY` |
-| `NVIDIA returned HTTP 400: ... DEGRADED function cannot be invoked` | NVIDIA's hosted embedding model is temporarily unavailable; retry later or switch provider and re-ingest |
+| `NVIDIA returned HTTP 400: ... DEGRADED function cannot be invoked` | NVIDIA's hosted embedding model is temporarily unavailable; set `EMBEDDING_BACKEND=fastembed` (local 768-dim embeddings) and re-ingest a fresh database, or retry later / switch provider |
+| `Could not load local embedding model` / FastEmbed 502 | First run must download the ONNX model (needs outbound access to Hugging Face); pre-warm the cache and set `FASTEMBED_CACHE_PATH`, or check the model name and `EMBEDDING_DIM=768` |
+| Pages live site shows "Could not reach the server" | Local backend or Quick Tunnel is stopped, or the tunnel URL rotated; restart and update `VITE_API_BASE_URL` then redeploy, or unset the variable to restore the static demo |
 | `Embedding dimension mismatch: expected 768` | `NVIDIA_EMBED_MODEL` does not support `dimensions=768`; use `nvidia/nemotron-3.5-embed-1b` (or another dynamic-dimension model) |
 | Browser shows CORS error | `CORS_ORIGINS` does not exactly match the frontend origin |
 | Upload returns 401 | `X-Admin-Key` header does not match `ADMIN_API_KEY` |
-| Answers cite wrong/irrelevant content after switching providers | Old embeddings from another provider remain in the DB; clear documents and re-ingest |
+| Answers cite wrong/irrelevant content after switching providers/embeddings | Old embeddings from another provider or embedding model remain in the DB; clear documents and re-ingest with the same embedding model used for queries |
 | 413 on upload | File exceeds `MAX_UPLOAD_MB` (default 10 MB); nginx also caps bodies at 12 MB |
 | 429 on first request behind a proxy | `TRUST_PROXY_HEADERS` is wrong for the deployment |

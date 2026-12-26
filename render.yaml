@@ -1,5 +1,6 @@
 # Render Blueprint for the Campus RAG Assistant API + pgvector Postgres.
 # Not deployed during the build session (no hosting credentials were available).
+# The current live Pages demo uses a local backend + Cloudflare Quick Tunnel instead.
 # See docs/DEPLOYMENT.md for the full walkthrough, including the frontend and seeding.
 #
 # Deploy with: Render Dashboard -> Blueprints -> New Blueprint Instance -> this repo.

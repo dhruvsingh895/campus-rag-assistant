@@ -124,7 +124,7 @@ in documents; admin operations are protected.
 **Test steps.**
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -m pytest -q            # 166 tests (154 at Stage 7; NVIDIA tests added later)
+.\.venv\Scripts\python.exe -m pytest -q            # 170 tests (154 at Stage 7; NVIDIA/FastEmbed tests added later)
 .\.venv\Scripts\ruff.exe check app tests           # lint
 ```
 Manual: start the API, upload `sample_docs/library_services.txt` with and without
@@ -323,7 +323,7 @@ npm run dev       # http://localhost:5173 with /api proxied to 127.0.0.1:8000
 
 **Plan.**
 - Backend: pytest against a real pgvector Postgres (`rag_test` database) with a fake AI provider
-  only; 154 tests at this stage (166 after the NVIDIA provider addendum), 95% line coverage
+  only; 154 tests at this stage (170 after the NVIDIA/FastEmbed addenda), 95% line coverage
   excluding `app/main.py`; ruff (E,F,I,B,UP).
 - Frontend: Vitest + Testing Library (33 tests), strict TypeScript typecheck, production build.
 - GitHub Actions `.github/workflows/ci.yml`: three jobs — backend (service container
@@ -365,8 +365,9 @@ Push to GitHub and watch the CI workflow finish green.
 - `scripts/seed_docs.py` uploads the sample corpus to any running instance; `docs/DEPLOYMENT.md`
   walks through local Docker and cloud deployment with caveats.
 - README with architecture diagram, quickstart, API, evaluation results, design decisions, and
-  an explicit "not deployed yet" status. No live URL existed during the build because there were
-  no hosting credentials or Gemini key in the environment.
+  an explicit deployment status. At Stage 8 no live URL existed during the build because there were
+  no hosting credentials or Gemini key in the environment; the later live Quick Tunnel deployment
+  is documented in Addendum 2 below.
 
 **Trade-offs.** Local Docker Compose has no GPU passthrough by default, so Ollama in Compose is
 CPU-only and slow; the documented fast path runs Postgres in Docker and backend natively. Free
@@ -394,7 +395,7 @@ metrics separately if desired.
 
 ---
 
-## Addendum — Optional NVIDIA NIM provider
+## Addendum 1 — Optional NVIDIA NIM provider
 
 **Goal.** Add NVIDIA NIM as a third `AI_PROVIDER=nvidia` option alongside Ollama and Gemini without
 changing the citation/refusal contract, provider interface, or the 768-dimensional pgvector schema.
@@ -420,8 +421,8 @@ changing the citation/refusal contract, provider interface, or the 768-dimension
 **Verification.**
 - 12 new mocked provider tests cover payloads, auth header, `query` vs `passage` input types,
   batching, dimension mismatch, retries/backoff, error paths, and factory selection. Provider and
-  config tests (40) passed locally without a database; the full backend suite collects 166 tests.
-  New module coverage in the provider test run is 100% (`app/ai/nvidia.py`, 99 statements).
+  config tests (44 including the later FastEmbed wrapper tests) pass locally without a database;
+  the full backend suite collects 170 tests. Coverage of `app/ai/nvidia.py` (99 statements) is 100%.
 - Live smoke test (25 Dec 2026): `nvidia/nemotron-3.5-lightning-30b-a3b` returned a valid cited
   attendance answer and the exact refusal for an out-of-scope question. NVIDIA's embedding endpoint
   returned HTTP 400 `DEGRADED function cannot be invoked` for `nvidia/nemotron-3.5-embed-1b` and
@@ -454,3 +455,66 @@ cd backend
    all? What would go wrong if a `VITE_` variable contained the key?
 3. How do retries interact with rate limits and idempotency for `/embeddings` and
    `/chat/completions`? Which failures should be retried versus surfaced immediately?
+
+---
+
+## Addendum 2 — Local FastEmbed embeddings and live Quick Tunnel Pages deployment
+
+**Goal.** Make the NVIDIA chat provider usable end-to-end when NVIDIA's hosted embedding endpoint
+is degraded, and connect the public GitHub Pages UI to the real backend without cloud credentials.
+
+**Implementation.**
+- `backend/app/ai/local_embeddings.py` adds `FastEmbedEmbeddingProvider`, selected by
+  `EMBEDDING_BACKEND=fastembed` (default remains `provider`). It wraps any chat provider, keeps chat
+  generation delegated to `AI_PROVIDER`, and embeds with local `nomic-ai/nomic-embed-text-v1.5-Q`
+  (768 dims, FastEmbed/ONNX on CPU). It adds Nomic `search_query:`/`search_document:` prefixes,
+  validates embedding count/dimension, reports 0 embedding tokens, and caches the loaded model. New
+  settings: `EMBEDDING_BACKEND`, `FASTEMBED_EMBED_MODEL`, `FASTEMBED_CACHE_PATH`; Docker Compose
+  passes them through and adds a `fastembed_data` volume for `/data/fastembed`.
+- `.github/workflows/pages.yml` builds live mode (`VITE_DEMO_MODE=false`, `VITE_API_BASE_URL`) when
+  the repository variable `VITE_API_BASE_URL` is set, otherwise the recorded static demo. No secret
+  is ever placed in a `VITE_*` variable.
+- `docs/DEPLOYMENT.md` and `README.md` document local live-mode setup, verification results, and
+  the temporary nature of the Quick Tunnel.
+
+**Verification.**
+- Backend: ruff clean; 170 tests passing against real pgvector PostgreSQL, 95% coverage; provider/
+  config/FastEmbed tests (44) pass without a database with a fake embedder. Frontend: typecheck,
+  33 tests, and production build pass.
+- Live (26 Dec 2026): local PostgreSQL 17 + pgvector on port 5433, 8 sample documents seeded;
+  health returns `provider: nvidia+fastembed`; seeded question returns a cited answer; out-of-scope
+  question returns exactly `I couldn't find this in the documents.`; through the Cloudflare Quick
+  Tunnel, CORS preflight from the Pages origin passes, upload without admin key is 401, upload with
+  admin key is 201, document-scoped question returns a cited verbatim quote, delete is 204 and the
+  corpus returns to 8 documents. A live-mode production bundle embedded the tunnel origin and
+  contained neither `NVIDIA_API_KEY` nor `ADMIN_API_KEY`.
+- No evaluation metrics have been measured for NVIDIA chat + local FastEmbed embeddings; the saved
+  evaluation numbers remain Ollama-only.
+
+**Trade-offs and limitations.**
+- Splitting chat from embeddings keeps NVIDIA's live chat model usable while hosted embeddings are
+  unavailable, and preserves the `vector(768)` schema, but it is a custom hybrid (NVIDIA chat +
+  local Nomic embeddings), not the complete NVIDIA NIM pipeline.
+- Local embeddings need a one-time ~130 MB model download and CPU/RAM; they are not benchmarked for
+  quality/latency.
+- The live Pages backend depends on the development PC and an account-less Cloudflare Quick Tunnel:
+  no uptime guarantee, URL rotates on restart, and live mode must be redeployed after updating the
+  `VITE_API_BASE_URL` variable. This is documented as temporary, not permanent hosting.
+
+**Test steps.**
+```powershell
+# Provider/config/FastEmbed unit tests without a database
+$env:PYTHONPATH = 'backend'
+cd backend
+.\.venv\Scripts\python.exe -m pytest tests\test_providers.py tests\test_config.py tests\test_local_embeddings.py --noconftest -q
+# Full backend suite with local pgvector Postgres
+.\.venv\Scripts\ruff.exe check app tests
+.\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing
+```
+
+**Interview questions.**
+1. Why is it valid to combine an NVIDIA chat model with local Nomic embeddings, and what must
+   happen to existing rows when switching between two embedding models? What guardrail would you
+   add to prevent accidentally mixing vector spaces?
+2. What are the failure modes of pointing a static Pages build at an ephemeral Quick Tunnel URL,
+   and how would you design deployment/health checks for a durable live deployment?

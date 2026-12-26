@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     nvidia_llm_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
     nvidia_embed_model: str = "nvidia/nemotron-3.5-embed-1b"
     nvidia_disable_thinking: bool = True
+    # Embeddings can use the provider's API (default) or a local CPU FastEmbed model. The local
+    # option keeps the chat provider while avoiding hosted embedding outages/rate limits.
+    embedding_backend: Literal["provider", "fastembed"] = "provider"
+    fastembed_embed_model: str = "nomic-ai/nomic-embed-text-v1.5-Q"
+    # Empty = FastEmbed default cache (FASTEMBED_CACHE_PATH env or temp dir).
+    fastembed_cache_path: str = ""
     embedding_dim: int = 768
 
     # Retrieval / generation

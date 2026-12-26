@@ -39,6 +39,9 @@ def test_defaults_match_local_ollama_stack() -> None:
         "nvidia_llm_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
         "nvidia_embed_model": "nvidia/nemotron-3.5-embed-1b",
         "nvidia_disable_thinking": True,
+        "embedding_backend": "provider",
+        "fastembed_embed_model": "nomic-ai/nomic-embed-text-v1.5-Q",
+        "fastembed_cache_path": "",
     }
     for name, value in expected.items():
         assert fields[name].default == value, name

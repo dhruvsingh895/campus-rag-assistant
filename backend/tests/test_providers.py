@@ -7,7 +7,14 @@ import json
 import httpx
 import pytest
 
-from app.ai import AIProviderError, GeminiProvider, NvidiaProvider, OllamaProvider, build_provider
+from app.ai import (
+    AIProviderError,
+    FastEmbedEmbeddingProvider,
+    GeminiProvider,
+    NvidiaProvider,
+    OllamaProvider,
+    build_provider,
+)
 from app.ai.base import AIProvider
 from app.config import Settings
 
@@ -644,3 +651,20 @@ def test_build_provider_selects_provider_from_settings() -> None:
     assert nvidia.embedding_dim == 768
     assert nvidia.disable_thinking is True
     nvidia.close()
+
+    local_embed = build_provider(
+        Settings(
+            _env_file=None,
+            ai_provider="nvidia",
+            nvidia_api_key="nv-test",
+            embedding_backend="fastembed",
+            admin_api_key="x" * 30,
+        )
+    )
+    assert isinstance(local_embed, FastEmbedEmbeddingProvider)
+    assert isinstance(local_embed, AIProvider)
+    assert local_embed.provider_name == "nvidia+fastembed"
+    assert local_embed.llm_model == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert local_embed.embed_model == "nomic-ai/nomic-embed-text-v1.5-Q"
+    assert local_embed.embedding_dim == 768
+    local_embed.close()

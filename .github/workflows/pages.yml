@@ -1,4 +1,4 @@
-name: Deploy static demo to GitHub Pages
+name: Deploy to GitHub Pages
 
 on:
   push:
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build static demo
+    name: Build site
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -41,9 +41,13 @@ jobs:
       - name: Tests
         run: npm test
 
-      - name: Build static demo
+      # Default: static demo (recorded answers + browser-only preview).
+      # Set repository variable VITE_API_BASE_URL to a live API origin to build the live frontend
+      # instead (VITE_DEMO_MODE=false). Never put API keys in VITE_* variables.
+      - name: Build Pages bundle
         env:
-          VITE_DEMO_MODE: "true"
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_DEMO_MODE: ${{ vars.VITE_API_BASE_URL != '' && 'false' || 'true' }}
           VITE_BASE_PATH: "/campus-rag-assistant/"
         run: npm run build
 

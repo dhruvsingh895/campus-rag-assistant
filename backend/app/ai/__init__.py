@@ -6,13 +6,13 @@ from functools import lru_cache
 
 from app.ai.base import AIProvider, AIProviderError, EmbeddingResult, GenerationResult
 from app.ai.gemini import GeminiProvider
+from app.ai.local_embeddings import FastEmbedEmbeddingProvider
 from app.ai.nvidia import NvidiaProvider
 from app.ai.ollama import OllamaProvider
 from app.config import Settings, get_settings
 
 
-def build_provider(settings: Settings) -> AIProvider:
-    """Construct a fresh provider from settings (used by evaluation scripts and tests)."""
+def _build_chat_provider(settings: Settings) -> AIProvider:
     if settings.ai_provider == "ollama":
         return OllamaProvider(
             base_url=settings.ollama_base_url,
@@ -45,6 +45,19 @@ def build_provider(settings: Settings) -> AIProvider:
     raise AIProviderError(f"Unsupported AI_PROVIDER: {settings.ai_provider!r}")
 
 
+def build_provider(settings: Settings) -> AIProvider:
+    """Construct a fresh provider from settings (used by evaluation scripts and tests)."""
+    provider = _build_chat_provider(settings)
+    if settings.embedding_backend == "fastembed":
+        return FastEmbedEmbeddingProvider(
+            provider,
+            model_name=settings.fastembed_embed_model,
+            embedding_dim=settings.embedding_dim,
+            cache_dir=settings.fastembed_cache_path or None,
+        )
+    return provider
+
+
 @lru_cache(maxsize=1)
 def get_ai_provider() -> AIProvider:
     """FastAPI dependency (tests override this with a fake provider)."""
@@ -55,6 +68,7 @@ __all__ = [
     "AIProvider",
     "AIProviderError",
     "EmbeddingResult",
+    "FastEmbedEmbeddingProvider",
     "GenerationResult",
     "GeminiProvider",
     "NvidiaProvider",

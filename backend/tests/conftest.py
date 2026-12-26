@@ -18,7 +18,11 @@ os.environ["DATABASE_URL"] = os.environ.get(
 )
 os.environ["ADMIN_API_KEY"] = "test-admin-key-0123456789"
 os.environ["AI_PROVIDER"] = "ollama"
+os.environ["EMBEDDING_BACKEND"] = "provider"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+os.environ["RATE_LIMIT_ASK"] = "10/minute"
+os.environ["RATE_LIMIT_FEEDBACK"] = "20/minute"
+os.environ["RATE_LIMIT_ADMIN"] = "30/minute"
 os.environ["MAX_UPLOAD_MB"] = "1"
 os.environ["UPLOAD_DIR"] = str((BACKEND_DIR / "data" / "test_uploads").resolve())
 os.environ["CHUNK_SIZE_TOKENS"] = "300"

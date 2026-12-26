@@ -72,6 +72,9 @@ services:
       NVIDIA_LLM_MODEL: ${NVIDIA_LLM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
       NVIDIA_EMBED_MODEL: ${NVIDIA_EMBED_MODEL:-nvidia/nemotron-3.5-embed-1b}
       NVIDIA_DISABLE_THINKING: ${NVIDIA_DISABLE_THINKING:-true}
+      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-provider}
+      FASTEMBED_EMBED_MODEL: ${FASTEMBED_EMBED_MODEL:-nomic-ai/nomic-embed-text-v1.5-Q}
+      FASTEMBED_CACHE_PATH: ${FASTEMBED_CACHE_PATH:-/data/fastembed}
       EMBEDDING_DIM: "768"
       CHUNK_SIZE_TOKENS: ${CHUNK_SIZE_TOKENS:-300}
       CHUNK_OVERLAP_TOKENS: ${CHUNK_OVERLAP_TOKENS:-40}
@@ -85,6 +88,7 @@ services:
       TRUSTED_HOSTS: ${TRUSTED_HOSTS:-localhost,127.0.0.1,backend}
     volumes:
       - uploads_data:/data/uploads
+      - fastembed_data:/data/fastembed
     ports:
       - "8000:8000"
     healthcheck:
@@ -113,3 +117,4 @@ volumes:
   pgdata:
   ollama_data:
   uploads_data:
+  fastembed_data:
