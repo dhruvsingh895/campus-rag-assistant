@@ -112,9 +112,12 @@ Setup from the repo root on the PC (`.env` is gitignored):
 4. Expose `http://127.0.0.1:8000` with a Cloudflare Quick Tunnel (download `cloudflared` and run):
 
    ```powershell
-   cloudflared tunnel --url http://127.0.0.1:8000
+   cloudflared tunnel --url http://127.0.0.1:8000 --protocol http2 --edge-ip-version 4
    # copy the https://<random>.trycloudflare.com URL printed in the log
    ```
+
+   The `--protocol http2 --edge-ip-version 4` flags avoid flaky single-connection QUIC/IPv6
+   behavior observed on the development network; check the printed URL is reachable before step 5.
 
 5. Point Pages at the tunnel URL and deploy:
 
@@ -133,8 +136,12 @@ Setup from the repo root on the PC (`.env` is gitignored):
 
 Caveats of this live setup:
 
-- The PC must stay powered, awake, and online with both `uvicorn` and `cloudflared` running. If the
-  tunnel restarts, the Quick Tunnel URL changes and live requests fail until steps 4-5 are repeated.
+- The PC must stay powered, awake, and online with both `uvicorn` and `cloudflared` running. A
+  Quick Tunnel can also expire or stop resolving **without** a restart (observed 26 Dec 2026: the
+  first tunnel returned `Unauthorized: Tunnel not found` and its hostname no longer resolved after
+  about an hour, while the `cloudflared` process was still running). Any restart or expiry assigns a
+  new URL, so live requests fail until steps 4-5 are repeated and Pages is redeployed. This setup
+  needs periodic attention; it is a demo bridge, not monitoring-grade hosting.
 - Quick Tunnels are account-less, have no uptime guarantee, and are subject to Cloudflare's terms;
   for a durable URL, deploy the backend on a cloud host (section 3) or use a named tunnel/domain
   with your own Cloudflare account.

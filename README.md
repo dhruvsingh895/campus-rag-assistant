@@ -28,8 +28,9 @@ evaluation harness with real measured results.
 >   8-document corpus, a cited answer, the exact refusal, admin upload + document-scoped question +
 >   delete, and CORS preflight from the Pages origin.
 > - **This is not permanent cloud hosting.** The development PC and the `cloudflared` process must
->   stay online, a Quick Tunnel has no uptime guarantee, and its URL changes when restarted (update
->   the repository variable and redeploy). When `VITE_API_BASE_URL` is unset, the same workflow
+>   stay online, a Quick Tunnel has no uptime guarantee, and its URL changes when restarted **or if
+>   the tunnel expires on its own** (observed once after about an hour), requiring the repository
+>   variable to be updated and Pages redeployed. When `VITE_API_BASE_URL` is unset, the same workflow
 >   deploys the read-only **static demo** with recorded Ollama answers and browser-only file
 >   preview. No permanent hosted backend or cloud account was available; the Gemini/Render path is
 >   prepared and mock-tested only with **no measured quality/latency results**, and no evaluation
