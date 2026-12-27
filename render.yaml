@@ -47,6 +47,12 @@ services:
         value: "false"
       - key: TOP_K
         value: "5"
+      - key: MAX_CONTEXT_TOKENS
+        value: "4000"
+      - key: LLM_MAX_TOKENS
+        value: "2048"
+      - key: LLM_NUM_CTX
+        value: "8192"
       - key: CHUNK_SIZE_TOKENS
         value: "300"
       - key: CHUNK_OVERLAP_TOKENS

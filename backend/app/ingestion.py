@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -125,6 +125,76 @@ def ingest_document(
             "flagged_chunks": document.flagged_chunks,
             "embedding_tokens": embedding.prompt_tokens,
             "duration_ms": duration_ms,
+        },
+    )
+    return document
+
+
+def reindex_document(
+    db: Session,
+    provider: AIProvider,
+    settings: Settings,
+    document_id: UUID,
+) -> Document:
+    """Re-extract, re-chunk and re-embed one stored document in place.
+
+    Used after upgrading chunking/embedding code or settings so previously uploaded files pick up
+    the current chunker without changing their document id, filename or upload timestamp.
+    """
+    document = db.get(Document, document_id)
+    if document is None:
+        raise LookupError(f"Document {document_id} was not found.")
+    stored_name = Path(document.storage_path).name
+    stored_file = Path(settings.upload_dir) / stored_name
+    if not stored_file.is_file():
+        raise FileNotFoundError(f"Stored file for document {document_id} is missing: {stored_file}")
+    stored_extension = Path(stored_name).suffix.lower() or Path(document.filename).suffix.lower()
+    data = stored_file.read_bytes()
+    pages = extract_pages(data, stored_extension, settings.max_pdf_pages)
+    drafts = chunk_pages(pages, settings.chunk_size_tokens, settings.chunk_overlap_tokens)
+    if not drafts:
+        raise ExtractionError(422, "No usable text could be extracted from the document.")
+
+    embedding = provider.embed([draft.content for draft in drafts], task="document")
+    if len(embedding.vectors) != len(drafts):
+        raise AIProviderError("Embedding count did not match chunk count.")
+
+    try:
+        db.execute(delete(Chunk).where(Chunk.document_id == document_id))
+        db.flush()
+        db.add_all(
+            [
+                Chunk(
+                    document_id=document_id,
+                    page_number=draft.page_number,
+                    chunk_index=draft.chunk_index,
+                    content=draft.content,
+                    token_count=draft.token_count,
+                    flagged=draft.flagged,
+                    embedding=embedding.vectors[index],
+                )
+                for index, draft in enumerate(drafts)
+            ]
+        )
+        document.page_count = max(draft.page_number for draft in drafts)
+        document.chunk_count = len(drafts)
+        document.flagged_chunks = sum(1 for draft in drafts if draft.flagged)
+        document.status = "ready"
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(document)
+    logger.info(
+        "document_reindexed",
+        extra={
+            "event": "document_reindexed",
+            "document_id": str(document_id),
+            "document_filename": document.filename,
+            "chunks": document.chunk_count,
+            "pages": document.page_count,
+            "flagged_chunks": document.flagged_chunks,
+            "embedding_tokens": embedding.prompt_tokens,
         },
     )
     return document

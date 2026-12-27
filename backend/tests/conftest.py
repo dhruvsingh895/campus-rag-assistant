@@ -30,7 +30,7 @@ os.environ["CHUNK_OVERLAP_TOKENS"] = "40"
 os.environ["TOP_K"] = "5"
 os.environ["RETRIEVAL_MODE"] = "dense"
 os.environ["RERANK_ENABLED"] = "false"
-os.environ["LLM_NUM_CTX"] = "4096"
+os.environ["LLM_NUM_CTX"] = "8192"
 
 import pymupdf  # noqa: E402
 import pytest  # noqa: E402

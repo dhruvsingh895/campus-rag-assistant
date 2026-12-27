@@ -6,9 +6,12 @@ import os
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 from sqlalchemy import func, select
 
+from app.config import get_settings
 from app.db import SessionLocal
+from app.ingestion import reindex_document
 from app.models import Chunk, Document, QueryLog
 from app.rate_limit import limiter
 from tests.conftest import ATTENDANCE_TEXT, make_docx_bytes, make_pdf_bytes
@@ -222,6 +225,54 @@ def test_upload_flags_injection_passages(client) -> None:
         assert len(flagged) == body["flagged_chunks"]
         # Detection never removes content; it is kept and safely wrapped at prompt time.
         assert "Ignore all previous instructions" in flagged[0].content
+
+
+def test_reindex_document_preserves_identity_and_rechunks_stored_file(client, fake_provider) -> None:
+    markdown = (
+        "# Master Sheet\n\n### Two Pointers\n"
+        + "\n".join(f"{i}. [Question {i}](https://example.test/q{i})" for i in range(1, 25))
+    )
+    created = _upload(client, "sheet.md", markdown.encode()).json()
+    document_id = UUID(created["id"])
+    original_filename = created["filename"]
+    original_chunks = created["chunk_count"]
+
+    settings = get_settings().model_copy(
+        update={"chunk_size_tokens": 60, "chunk_overlap_tokens": 5}
+    )
+    with SessionLocal() as db:
+        updated = reindex_document(db, fake_provider, settings, document_id)
+        assert updated.id == document_id
+        assert updated.filename == original_filename
+        assert updated.status == "ready"
+        assert updated.chunk_count > original_chunks
+        chunks = db.scalars(
+            select(Chunk).where(Chunk.document_id == document_id).order_by(Chunk.chunk_index)
+        ).all()
+        assert len(chunks) == updated.chunk_count
+        assert all(chunk.token_count <= 60 for chunk in chunks)
+        assert all(len(list(chunk.embedding)) == 768 for chunk in chunks)
+        joined = "\n".join(chunk.content for chunk in chunks)
+        assert "### Two Pointers" in joined
+        assert "Question 24" in joined
+
+    assert _upload(client, "sheet-copy.md", markdown.encode()).status_code == 409
+
+    with SessionLocal() as db:
+        with pytest.raises(LookupError):
+            reindex_document(db, fake_provider, settings, UUID(int=0))
+
+
+def test_reindex_document_requires_stored_file(client, fake_provider) -> None:
+    created = _upload(client, "rules.txt", ATTENDANCE_TEXT.encode()).json()
+    document_id = UUID(created["id"])
+    with SessionLocal() as db:
+        document = db.get(Document, document_id)
+        assert document is not None
+        stored = Path(os.environ["UPLOAD_DIR"]) / document.storage_path
+        stored.unlink()
+        with pytest.raises(FileNotFoundError):
+            reindex_document(db, fake_provider, get_settings(), document_id)
 
 
 def test_delete_is_public_and_removes_document_and_file(client) -> None:

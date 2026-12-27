@@ -4,7 +4,7 @@
 <https://dhruvsingh895.github.io/campus-rag-assistant/> is deployed in **live mode**
 (`VITE_DEMO_MODE=false` via the repository variable `VITE_API_BASE_URL`). It calls a FastAPI +
 PostgreSQL/pgvector backend running on the development PC and exposed through a temporary Cloudflare
-Quick Tunnel. Chat uses NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`); embeddings use local
+Quick Tunnel. Chat uses NVIDIA NIM (`qwen/qwen4-35b-a3b`); embeddings use local
 FastEmbed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768 dims) because NVIDIA's hosted embedding endpoint
 returned `DEGRADED`/`404` errors. `NVIDIA_API_KEY` stays only in the backend `.env`; no API key or
 credential is in the Pages bundle. Uploads and deletes are **public** (no sign-in or upload key) and
@@ -30,10 +30,10 @@ Five hosting shapes are supported:
 
 | Path | LLM / embeddings | Cost | When to use |
 | --- | --- | --- | --- |
-| GitHub Pages live -> Quick Tunnel -> local backend (currently deployed) | NVIDIA NIM `nvidia/nemotron-3.5-lightning-30b-a3b` + local FastEmbed `nomic-ai/nomic-embed-text-v1.5-Q` (768 dims) | NVIDIA free tier subject to rate limits/terms; local PC + tunnel; not guaranteed $0 | Live Pages demo without cloud credentials; requires this PC online |
+| GitHub Pages live -> Quick Tunnel -> local backend (currently deployed) | NVIDIA NIM `qwen/qwen4-35b-a3b` + local FastEmbed `nomic-ai/nomic-embed-text-v1.5-Q` (768 dims) | NVIDIA free tier subject to rate limits/terms; local PC + tunnel; not guaranteed $0 | Live Pages demo without cloud credentials; requires this PC online |
 | GitHub Pages static demo fallback | none (recorded Ollama responses + browser-only extractive file preview) | $0 | Public link showing the real UI, recorded citations/refusals, local file preview, no backend |
 | Local + Docker Compose | Ollama `qwen3:4b` + `nomic-embed-text` | $0 (your CPU/GPU) | Live demo on your machine, offline |
-| Local backend + NVIDIA NIM API | `nvidia/nemotron-3.5-lightning-30b-a3b` + `nvidia/nemotron-3.5-embed-1b` (768 dims requested) | Free tier subject to NVIDIA rate limits and terms; not guaranteed to stay $0 | Trying NVIDIA hosted embeddings + chat without deploying the backend yourself |
+| Local backend + NVIDIA NIM API | `qwen/qwen4-35b-a3b` + `nvidia/nemotron-3.5-embed-1b` (768 dims requested) | Free tier subject to NVIDIA rate limits and terms; not guaranteed to stay $0 | Trying NVIDIA hosted embeddings + chat without deploying the backend yourself |
 | Public cloud | Gemini free tier `gemini-2.5-flash-lite` + `gemini-embedding-001` | $0 within free-tier quotas | Sharing a live link from a free host without a GPU |
 
 > **Important:** dense embeddings from Ollama (`nomic-embed-text`), Gemini
@@ -259,7 +259,7 @@ server environment — never in a `VITE_*` frontend variable, a committed file, 
 AI_PROVIDER=nvidia
 NVIDIA_API_KEY=<your NVIDIA API key>
 NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
-NVIDIA_LLM_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+NVIDIA_LLM_MODEL=qwen/qwen4-35b-a3b
 NVIDIA_EMBED_MODEL=nvidia/nemotron-3.5-embed-1b
 NVIDIA_DISABLE_THINKING=true
 EMBEDDING_DIM=768
@@ -272,9 +272,10 @@ FASTEMBED_CACHE_PATH=             # empty = FastEmbed default; Docker sets /data
 ```
 
 - **Chat:** `POST /chat/completions` with Bearer auth, `response_format={"type":"json_object"}`,
-  and `chat_template_kwargs={"enable_thinking": false}` so reasoning-capable Nemotron models return
-  the answer JSON directly instead of spending the token budget on hidden reasoning. The existing
-  server-side parser and verbatim-citation validator are unchanged.
+  and `chat_template_kwargs={"enable_thinking": false}` so NIM models that support it return the
+  answer JSON directly instead of spending the token budget on hidden reasoning. The existing
+  server-side parser and verbatim-citation validator are unchanged; malformed or truncated JSON
+  output is retried once with a shorter-output instruction before surfacing a 502.
 - **Embeddings (`EMBEDDING_BACKEND=provider`, default):** `POST /embeddings` with `input_type=query`
   for questions and `passage` for documents, `embedding_type=float`, `dimensions=768`,
   `truncate=END`, batched up to 32 inputs. Nemotron 3.5 Embed supports dynamic dimensions
@@ -291,8 +292,10 @@ FASTEMBED_CACHE_PATH=             # empty = FastEmbed default; Docker sets /data
 - **Vector spaces:** NVIDIA hosted embeddings, FastEmbed Nomic embeddings, Ollama, and Gemini
   embeddings are not compatible with one another. Start with a fresh database (or clear all
   documents and re-ingest) when switching any provider/embedding backend/model.
-- **Live status (26 Dec 2026):** NVIDIA chat works live against the real API
-  (`nvidia/nemotron-3.5-lightning-30b-a3b`: cited answers and exact refusals). NVIDIA's hosted
+- **Live status (27 Dec 2026):** NVIDIA chat works live against the real API. The default model
+  is now `qwen/qwen4-35b-a3b` (switched from `nvidia/nemotron-3.5-lightning-30b-a3b` after manual
+  live checks on the uploaded documents gave better structured-output/citation compliance), with
+  cited answers and exact refusals. NVIDIA's hosted
   embedding endpoint still returned HTTP 400 `DEGRADED function cannot be invoked` (and HTTP 404 for
   other listed models at verification time), so hosted NVIDIA embeddings and the full NVIDIA-hosted
   ingest/retrieve path remain mock-tested only. The working live pipeline therefore uses NVIDIA chat
@@ -415,5 +418,7 @@ scheme and no trailing slash.
 | Upload returns 415 | Unsupported file extension; use PDF, DOCX, TXT, MD, CSV, JSON, or HTML |
 | Upload returns 400 | Fake/corrupt PDF or DOCX, malformed DOCX container, or non-UTF-8 text; see the JSON `detail` message |
 | Answers cite wrong/irrelevant content after switching providers/embeddings | Old embeddings from another provider or embedding model remain in the DB; clear documents and re-ingest with the same embedding model used for queries |
+| Answers missed long lists/summaries or existing documents still use old chunking | Re-chunk/re-embed stored files in place with `scripts/reindex_documents.py` (same embedding model only); check `LLM_NUM_CTX` leaves room for `LLM_MAX_TOKENS` + `MAX_CONTEXT_TOKENS` |
+| Model JSON output was cut off (502 unreadable output) | The backend retries once with a shorter-output instruction; if it persists, raise `LLM_MAX_TOKENS`, lower `MAX_CONTEXT_TOKENS`, or ask a more specific question |
 | 413 on upload | File exceeds `MAX_UPLOAD_MB` (default 10 MB); nginx also caps bodies at 12 MB |
 | 429 on first request behind a proxy | `TRUST_PROXY_HEADERS` is wrong for the deployment |

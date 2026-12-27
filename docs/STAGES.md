@@ -420,7 +420,8 @@ changing the citation/refusal contract, provider interface, or the 768-dimension
   - Retries 429/5xx responses and network/timeout errors with capped backoff; surfaces clean
     `AIProviderError` messages (no stack traces to clients, no keys logged).
 - `Settings` fields: `NVIDIA_API_KEY`, `NVIDIA_BASE_URL`, `NVIDIA_LLM_MODEL`
-  (`nvidia/nemotron-3.5-lightning-30b-a3b`), `NVIDIA_EMBED_MODEL`
+  (originally `nvidia/nemotron-3.5-lightning-30b-a3b`; default switched to `qwen/qwen4-35b-a3b`
+  in Addendum 4), `NVIDIA_EMBED_MODEL`
   (`nvidia/nemotron-3.5-embed-1b`), and `NVIDIA_DISABLE_THINKING`; factory wiring in
   `backend/app/ai/__init__.py`, Compose env passthrough, and `.env.example` documentation.
 - The key is server-side only; it is never exposed to the React build or the static GitHub Pages
@@ -592,3 +593,92 @@ npm run build
    spam, malware, or sensitive uploads?
 2. How do you validate an uploaded `.docx` safely before parsing it, and what citation limitations
    follow from DOCX files not storing fixed page numbers?
+
+---
+
+## Addendum 4 - Answer quality: structure-aware chunking, context expansion and stronger prompting
+
+**Goal.** Improve answer quality for real uploaded documents (long markdown sheets, resumes, lab
+manuals) without weakening grounded-only answers, verbatim citations, or the exact refusal string.
+
+**Implementation.**
+- `backend/app/chunking.py`: structure-aware chunking keeps markdown headings, list items, table rows
+  and other structural lines intact instead of collapsing them into prose; markdown headings are
+  repeated as a prefix on every chunk in their section, and PDF page boundaries are still never
+  crossed.
+- `backend/app/retrieval.py`: `classify_query_intent` distinguishes `general`, `ordinal`,
+  `overview` and `list` questions. `retrieve(..., expand_context=True)` (used by
+  `answer_question`) adds neighbouring chunks for general questions, includes full small
+  document-scoped files in document order, and selects head/tail/document-order spreads for
+  overview/list questions or start/end passages for ordinal questions. Expansion is bounded by
+  `min(MAX_CONTEXT_TOKENS, LLM_NUM_CTX - LLM_MAX_TOKENS - 1300)` so the prompt and JSON answer fit
+  together; the direct `retrieve()` top-k contract is unchanged for other callers.
+- `backend/app/prompts.py`: added worked examples and explicit rules for overviews, lists, ordinal
+  questions and paraphrases; very long lists are capped at 25 listed items with counts/groups and
+  examples; citations must use short 5-25 word verbatim quotes preserving punctuation, and source
+  tags no longer use unsupported attributes. Prompt-injection handling and strict server-side
+  citation validation are unchanged.
+- `backend/app/answering.py`: passes `expand_context=True` and retries once when the model returns
+  malformed/truncated JSON (`InvalidModelOutput`) with a shorter-output instruction and an
+  `invalid_model_output_retried` warning; citation markers are still not auto-repaired, and a second
+  invalid response still surfaces a clean 502.
+- `backend/app/config.py` defaults/templates: `NVIDIA_LLM_MODEL=qwen/qwen4-35b-a3b` (chosen after
+  manual live checks on the uploaded documents gave better structured-output/citation compliance
+  than `nvidia/nemotron-3.5-lightning-30b-a3b`), `MAX_CONTEXT_TOKENS=4000`, `LLM_MAX_TOKENS=2048`,
+  `LLM_NUM_CTX=8192`; updated `.env.example`, `docker-compose.yml` and `render.yaml`.
+- `backend/app/ingestion.py` adds `reindex_document()`, and `scripts/reindex_documents.py` re-chunks
+  and re-embeds stored files in place (same document IDs/filenames, same embedding model only) with
+  `--dry-run` and `--document-id` options. Existing local documents (11 total: 8 seeded + 3
+  uploaded) were reindexed in place.
+- Regenerated the static demo snapshot (`frontend/src/demoData.generated.ts`) with the new chunker
+  (8 sample documents, 40 chunks, 11 recorded questions, 2 refusals).
+
+**Verification.**
+- Backend: ruff clean; 199 tests passing against real pgvector PostgreSQL, 95% overall coverage.
+  New tests cover structure-aware chunking, query-intent classification and context expansion,
+  reindexing (preserving identity, requiring stored files), invalid-JSON retry and config
+  defaults/validation.
+- Frontend: strict typecheck, 36 tests, and production build pass.
+- Live (27 Dec 2026): local backend restarted with `qwen/qwen4-35b-a3b` and verified through the
+  Cloudflare Quick Tunnel with the Pages origin header on the 11-document corpus:
+  - document-scoped `"tell me the second question of the document"` -> cited `"3Sum"` with verbatim
+    quote from `extracted_leetcode_questions.md`;
+  - `"what is the document about?"` -> cited overview with counts and pattern groups;
+  - `"summarize the resume"` -> cited education, experience and projects summary;
+  - `"what experiments are in this lab?"` -> all 10 lab experiments with page-6 citation;
+  - global `"what is the minimum attendance requirement?"` -> cited 80% rule;
+  - `"what is the parking fee?"` -> refused with exactly `I couldn't find this in the documents.`;
+  - local `"tell me all the question s"` -> grounded grouped summary (326 entries / 203 unique
+    questions, 15 sources) instead of a refusal or truncated 502.
+- Honest limits: no new full-dataset evaluation metrics were measured after these changes; the
+  numbers in `docs/EVALUATION.md` remain the recorded Ollama baseline. Long-list answers
+  intentionally summarize counts/groups/examples rather than enumerating every entry.
+
+**Trade-offs and limitations.**
+- Context expansion sends more tokens per question (more cost/latency with cloud models) and could
+  include extra unrelated passages in the same document, though citation validation still ties every
+  cited claim to a verbatim quote from retrieved text.
+- Structure-aware chunking changes chunk boundaries, so existing corpora must be re-indexed; the
+  reindex script cannot switch embedding models because old and new vectors would not be comparable.
+- `qwen/qwen4-35b-a3b` is faster and more citation-compliant in manual checks, but model availability
+  and free-tier limits on NVIDIA NIM remain outside this repo's control; the one-shot JSON retry
+  reduces but does not eliminate truncated-output failures.
+
+**Test steps.**
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m ruff check app tests ..\scripts\seed_docs.py ..\scripts\reindex_documents.py
+.\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing
+cd ..
+backend\.venv\Scripts\python.exe scripts\reindex_documents.py --dry-run
+cd frontend
+npm run typecheck
+npm test
+npm run build
+```
+
+**Interview questions.**
+1. Why does a dense retriever with `top_k=5` struggle with "second item" or "list all" questions,
+   and how does query-intent-aware context expansion help without changing the citation contract?
+2. Why is it unsafe to auto-repair missing citation markers in a grounded QA system, and how would
+   you separate retrying malformed JSON from retrying ungrounded answers?

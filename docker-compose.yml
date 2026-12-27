@@ -68,7 +68,7 @@ services:
       GEMINI_EMBED_MODEL: ${GEMINI_EMBED_MODEL:-gemini-embedding-001}
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      NVIDIA_LLM_MODEL: ${NVIDIA_LLM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
+      NVIDIA_LLM_MODEL: ${NVIDIA_LLM_MODEL:-qwen/qwen4-35b-a3b}
       NVIDIA_EMBED_MODEL: ${NVIDIA_EMBED_MODEL:-nvidia/nemotron-3.5-embed-1b}
       NVIDIA_DISABLE_THINKING: ${NVIDIA_DISABLE_THINKING:-true}
       EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-provider}
@@ -78,7 +78,7 @@ services:
       CHUNK_SIZE_TOKENS: ${CHUNK_SIZE_TOKENS:-300}
       CHUNK_OVERLAP_TOKENS: ${CHUNK_OVERLAP_TOKENS:-40}
       TOP_K: ${TOP_K:-5}
-      LLM_NUM_CTX: ${LLM_NUM_CTX:-6144}
+      LLM_NUM_CTX: ${LLM_NUM_CTX:-8192}
       RETRIEVAL_MODE: ${RETRIEVAL_MODE:-dense}
       RERANK_ENABLED: ${RERANK_ENABLED:-false}
       UPLOAD_DIR: /data/uploads

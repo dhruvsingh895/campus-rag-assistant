@@ -53,7 +53,7 @@ def _nvidia(handler, **kwargs) -> NvidiaProvider:
     )
     defaults = {
         "api_key": "test-key",
-        "llm_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "llm_model": "qwen/qwen4-35b-a3b",
         "embed_model": "nvidia/nemotron-3.5-embed-1b",
         "embedding_dim": 3,
     }
@@ -493,7 +493,7 @@ def test_nvidia_generate_payload_and_response() -> None:
     assert result.text == '{"answer": "ok"}'
     assert result.prompt_tokens == 123 and result.completion_tokens == 45
     payload = seen[0]
-    assert payload["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert payload["model"] == "qwen/qwen4-35b-a3b"
     system_content = payload["messages"][0]["content"]
     assert payload["messages"][0]["role"] == "system"
     assert system_content.startswith("system rules")
@@ -645,7 +645,7 @@ def test_build_provider_selects_provider_from_settings() -> None:
         Settings(_env_file=None, ai_provider="nvidia", nvidia_api_key="nv-test")
     )
     assert isinstance(nvidia, NvidiaProvider) and isinstance(nvidia, AIProvider)
-    assert nvidia.llm_model == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert nvidia.llm_model == "qwen/qwen4-35b-a3b"
     assert nvidia.embed_model == "nvidia/nemotron-3.5-embed-1b"
     assert nvidia.embedding_dim == 768
     assert nvidia.disable_thinking is True
@@ -662,7 +662,7 @@ def test_build_provider_selects_provider_from_settings() -> None:
     assert isinstance(local_embed, FastEmbedEmbeddingProvider)
     assert isinstance(local_embed, AIProvider)
     assert local_embed.provider_name == "nvidia+fastembed"
-    assert local_embed.llm_model == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert local_embed.llm_model == "qwen/qwen4-35b-a3b"
     assert local_embed.embed_model == "nomic-ai/nomic-embed-text-v1.5-Q"
     assert local_embed.embedding_dim == 768
     local_embed.close()

@@ -256,12 +256,39 @@ def test_ask_refuses_without_calling_model_when_corpus_is_empty(client, fake_pro
 # --------------------------------------------------------------------------- error handling
 
 
+def test_ask_retries_once_when_model_output_is_truncated(client, fake_provider) -> None:
+    _upload_corpus(client)
+    calls = {"count": 0}
+
+    def builder(system_prompt: str, user_prompt: str) -> str:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return '{"answerable": true, "answer": "Students must attend 80% of classes [1].", "cit'
+        assert "cut off or was not valid JSON" in user_prompt
+        source_id = _source_id_for(user_prompt, "80% of scheduled")
+        return (
+            '{"answerable": true, "answer": "Students must attend at least 80% of scheduled '
+            f'classes [{source_id}].", "citations": [{{"source": {source_id}, '
+            f'"quote": "{ATTENDANCE_QUOTE}"}}]}}'
+        )
+
+    fake_provider.response_builder = builder
+    response = _ask(client, "What is the attendance requirement?")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["answerable"] is True and body["refused"] is False
+    assert calls["count"] == 2
+    assert body["answer"].startswith("Students must attend at least 80% of scheduled classes [")
+    assert body["sources"][0]["quote"] == ATTENDANCE_QUOTE
+
+
 def test_ask_invalid_model_json_returns_502_and_does_not_log_query(client, fake_provider) -> None:
     _upload_corpus(client)
     fake_provider.response_builder = lambda system_prompt, user_prompt: "Sorry, I cannot help."
     response = _ask(client, "What is the attendance requirement?")
     assert response.status_code == 502
     assert "unreadable" in response.json()["detail"]
+    assert len(fake_provider.generate_calls) == 2
     with SessionLocal() as db:
         assert db.scalar(select(func.count()).select_from(QueryLog)) == 0
 

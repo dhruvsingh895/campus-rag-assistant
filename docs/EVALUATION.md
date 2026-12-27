@@ -12,6 +12,11 @@ outputs are in [`eval/results/`](../eval/results/). Nothing is estimated.
 > - Sample sizes are small (40 dev / 20 test; 30 answerable dev / 15 answerable test). One question
 >   moves answer correctness by 3.3 points on dev and 6.7 points on test.
 > - No measurement uses Gemini. The only measured provider is local Ollama.
+> - **Update (27 Dec 2026):** the saved runs below were recorded before the structure-aware
+>   chunker, query-aware context expansion, prompt examples and JSON retry were added. They remain
+>   the recorded Ollama baseline, not metrics for the current pipeline; no new full-dataset metrics
+>   have been measured after those changes. `scripts/reindex_documents.py` re-chunks and re-embeds
+>   stored documents with the current chunker.
 
 ---
 

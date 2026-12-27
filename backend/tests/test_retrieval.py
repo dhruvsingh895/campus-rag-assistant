@@ -13,6 +13,8 @@ from app.ingestion import clear_all_documents, ingest_document
 from app.reranker import Reranker
 from app.retrieval import (
     RetrievedChunk,
+    _spread_order,
+    classify_query_intent,
     dense_search,
     keyword_search,
     retrieve,
@@ -252,3 +254,184 @@ def test_clear_all_documents_removes_chunks_and_rows(fake_provider) -> None:
         assert removed == 2
         assert db.scalar(select(func.count()).select_from(Document)) == 0
         assert db.scalar(select(func.count()).select_from(Chunk)) == 0
+
+
+# --------------------------------------------------------------------------- query-aware context
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("tell me the second question of the document", "ordinal"),
+        ("what is the last page about?", "ordinal"),
+        ("what is the document about?", "overview"),
+        ("summarize this file", "overview"),
+        ("tell me all the questions", "list"),
+        ("what experiments are in this lab?", "list"),
+        ("how many sections are there?", "list"),
+        ("What is the minimum attendance requirement?", "general"),
+    ],
+)
+def test_classify_query_intent(question: str, expected: str) -> None:
+    assert classify_query_intent(question) == expected
+
+
+def test_spread_order_stays_bounded_and_includes_both_ends() -> None:
+    indexes = list(range(100))
+    spread = _spread_order(indexes, slots=12)
+    assert len(spread) <= 12
+    assert spread[0] == 0 and spread[-1] == 99
+    assert spread == sorted(set(spread))
+    assert _spread_order([0, 1, 2], slots=12) == [0, 1, 2]
+
+
+def _ingest_long_doc(fake_provider):
+    from sqlalchemy import select
+
+    from app.models import Chunk
+
+    base = get_settings()
+    ingest_settings = base.model_copy(update={"chunk_size_tokens": 80, "chunk_overlap_tokens": 10})
+    text = "\n".join(
+        f"Rule {i} explains the unique policy marker KEY{i} for students in course {i}."
+        for i in range(1, 121)
+    )
+    with SessionLocal() as db:
+        document = ingest_document(
+            db, fake_provider, ingest_settings, filename="long.txt", data=text.encode()
+        )
+        chunks = list(
+            db.scalars(
+                select(Chunk).where(Chunk.document_id == document.id).order_by(Chunk.chunk_index)
+            ).all()
+        )
+        return (
+            document.id,
+            [(chunk.chunk_index, chunk.content, chunk.token_count) for chunk in chunks],
+        )
+
+
+def test_retrieve_expand_context_includes_small_document_in_order(fake_provider) -> None:
+    document_id, stored = _ingest_long_doc(fake_provider)
+    assert len(stored) > 3
+    settings = get_settings().model_copy(update={"top_k": 1})
+    with SessionLocal() as db:
+        result = retrieve(
+            db,
+            fake_provider,
+            "KEY60 policy marker",
+            settings,
+            document_id=document_id,
+            expand_context=True,
+        )
+    assert [chunk.chunk_index for chunk in result.chunks] == [index for index, _, _ in stored]
+    assert {chunk.filename for chunk in result.chunks} == {"long.txt"}
+
+
+def test_retrieve_expand_context_ordinal_selects_from_start_or_end(fake_provider) -> None:
+    document_id, stored = _ingest_long_doc(fake_provider)
+    tokens = {index: token_count for index, _, token_count in stored}
+    last_index = stored[-1][0]
+    budget = tokens[0] + tokens[1] + 5
+    settings = get_settings().model_copy(
+        update={"top_k": 1, "max_context_tokens": budget, "llm_max_tokens": 2048}
+    )
+    with SessionLocal() as db:
+        first = retrieve(
+            db,
+            fake_provider,
+            "what is the second question?",
+            settings,
+            document_id=document_id,
+            expand_context=True,
+        )
+        last_budget = tokens[last_index] + tokens[last_index - 1] + 5
+        last_settings = settings.model_copy(update={"max_context_tokens": last_budget})
+        last = retrieve(
+            db,
+            fake_provider,
+            "what is the last item?",
+            last_settings,
+            document_id=document_id,
+            expand_context=True,
+        )
+    assert [chunk.chunk_index for chunk in first.chunks] == [0, 1]
+    assert [chunk.chunk_index for chunk in last.chunks] == [last_index - 1, last_index]
+
+
+def test_retrieve_expand_context_overview_and_list_cover_head_and_tail(fake_provider) -> None:
+    document_id, stored = _ingest_long_doc(fake_provider)
+    first_index, last_index = stored[0][0], stored[-1][0]
+    tokens = {index: token_count for index, _, token_count in stored}
+    budget = tokens[first_index] + tokens[last_index] + 5
+    settings = get_settings().model_copy(
+        update={"top_k": 1, "max_context_tokens": budget, "llm_max_tokens": 2048}
+    )
+    with SessionLocal() as db:
+        overview = retrieve(
+            db,
+            fake_provider,
+            "what is this document about?",
+            settings,
+            document_id=document_id,
+            expand_context=True,
+        )
+        listing = retrieve(
+            db,
+            fake_provider,
+            "tell me all the questions",
+            settings,
+            document_id=document_id,
+            expand_context=True,
+        )
+    for result in (overview, listing):
+        indexes = [chunk.chunk_index for chunk in result.chunks]
+        assert indexes == sorted(indexes)
+        assert first_index in indexes and last_index in indexes
+        assert len(indexes) < len(stored)
+
+
+def test_retrieve_expand_context_adds_neighbours_for_document_question(fake_provider) -> None:
+    document_id, stored = _ingest_long_doc(fake_provider)
+    middle_index, middle_content, _ = stored[len(stored) // 2]
+    tokens = {index: token_count for index, _, token_count in stored}
+    budget = tokens[middle_index - 1] + tokens[middle_index] + tokens[middle_index + 1] + 5
+    settings = get_settings().model_copy(
+        update={"top_k": 1, "max_context_tokens": budget, "llm_max_tokens": 2048}
+    )
+    with SessionLocal() as db:
+        result = retrieve(
+            db,
+            fake_provider,
+            middle_content,
+            settings,
+            document_id=document_id,
+            expand_context=True,
+        )
+    assert result.chunks[0].chunk_index == middle_index
+    assert {chunk.chunk_index for chunk in result.chunks} == {
+        middle_index - 1,
+        middle_index,
+        middle_index + 1,
+    }
+
+
+def test_retrieve_expand_context_adds_neighbours_for_global_question(fake_provider) -> None:
+    document_id, stored = _ingest_long_doc(fake_provider)
+    middle_index, middle_content, _ = stored[len(stored) // 2]
+    tokens = {index: token_count for index, _, token_count in stored}
+    budget = tokens[middle_index - 1] + tokens[middle_index] + tokens[middle_index + 1] + 5
+    settings = get_settings().model_copy(
+        update={"top_k": 1, "max_context_tokens": budget, "llm_max_tokens": 2048}
+    )
+    with SessionLocal() as db:
+        result = retrieve(
+            db, fake_provider, middle_content, settings, expand_context=True
+        )
+    assert result.chunks[0].chunk_index == middle_index
+    assert {chunk.chunk_index for chunk in result.chunks} == {
+        middle_index - 1,
+        middle_index,
+        middle_index + 1,
+    }
+    assert {str(chunk.document_id) for chunk in result.chunks} == {str(document_id)}

@@ -140,7 +140,7 @@ def validate_answer(
         return False, REFUSAL_TEXT, []
 
     valid_quotes: dict[int, str] = {}
-    for raw_citation in parsed.citations[:10]:
+    for raw_citation in parsed.citations[:25]:
         source = raw_citation.get("source")
         quote = raw_citation.get("quote")
         if isinstance(source, bool) or not isinstance(source, int):
@@ -209,6 +209,7 @@ def answer_question(
         settings,
         reranker=reranker,
         document_id=document_id,
+        expand_context=True,
     )
     chunks = retrieval_result.chunks
     retrieval_ms = round((time.perf_counter() - started) * 1000)
@@ -225,19 +226,35 @@ def answer_question(
 
     if chunks:
         user_prompt = build_user_prompt(question, chunks)
-        generation = provider.generate(
-            SYSTEM_PROMPT,
-            user_prompt,
-            json_schema=ANSWER_JSON_SCHEMA,
-            max_tokens=settings.llm_max_tokens,
-            temperature=settings.llm_temperature,
-            seed=settings.llm_seed,
-            num_ctx=settings.llm_num_ctx,
-        )
+        generation_kwargs = {
+            "json_schema": ANSWER_JSON_SCHEMA,
+            "max_tokens": settings.llm_max_tokens,
+            "temperature": settings.llm_temperature,
+            "seed": settings.llm_seed,
+            "num_ctx": settings.llm_num_ctx,
+        }
+        generation = provider.generate(SYSTEM_PROMPT, user_prompt, **generation_kwargs)
+        try:
+            parsed = parse_model_json(generation.text)
+        except InvalidModelOutput as first_error:
+            # Truncated or malformed JSON is usually caused by an over-long answer. Retry once
+            # with an explicit instruction to return a shorter complete JSON object.
+            retry_prompt = (
+                user_prompt
+                + "\n\nYour previous response was cut off or was not valid JSON. Return ONLY one "
+                "complete, shorter JSON object matching the schema. Summarize long lists or omit "
+                "extra details if needed; do not truncate the JSON."
+            )
+            retry_generation = provider.generate(SYSTEM_PROMPT, retry_prompt, **generation_kwargs)
+            try:
+                parsed = parse_model_json(retry_generation.text)
+            except InvalidModelOutput:
+                raise first_error from None
+            generation = retry_generation
+            warnings.append("invalid_model_output_retried")
         prompt_tokens = generation.prompt_tokens
         completion_tokens = generation.completion_tokens
         raw_answer = generation.text
-        parsed = parse_model_json(generation.text)
         answerable, answer, validated = validate_answer(parsed, chunks)
         refused = not answerable
         if refused:

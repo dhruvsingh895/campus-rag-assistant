@@ -30,6 +30,9 @@ def test_defaults_match_local_ollama_stack() -> None:
         "top_k": 5,
         "retrieval_mode": "dense",
         "rerank_enabled": False,
+        "max_context_tokens": 4000,
+        "llm_max_tokens": 2048,
+        "llm_num_ctx": 8192,
         "rate_limit_enabled": True,
         "rate_limit_ask": "10/minute",
         "rate_limit_feedback": "20/minute",
@@ -39,7 +42,7 @@ def test_defaults_match_local_ollama_stack() -> None:
         "gemini_llm_model": "gemini-2.5-flash-lite",
         "gemini_embed_model": "gemini-embedding-001",
         "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
-        "nvidia_llm_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia_llm_model": "qwen/qwen4-35b-a3b",
         "nvidia_embed_model": "nvidia/nemotron-3.5-embed-1b",
         "nvidia_disable_thinking": True,
         "embedding_backend": "provider",
@@ -78,6 +81,8 @@ def test_chunk_overlap_must_be_smaller_than_chunk_size() -> None:
         _settings(chunk_overlap_tokens=-1)
     with pytest.raises(ValidationError, match="TOP_K"):
         _settings(top_k=0)
+    with pytest.raises(ValidationError, match="MAX_CONTEXT_TOKENS"):
+        _settings(max_context_tokens=0)
 
 
 def test_embedding_dim_is_fixed_to_database_column() -> None:

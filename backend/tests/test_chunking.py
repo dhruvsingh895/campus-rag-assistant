@@ -167,3 +167,48 @@ def test_injection_flagged_in_chunk_but_content_preserved() -> None:
     assert drafts[0].flagged is True
     assert "ignore_instructions" in drafts[0].injection_flags
     assert "Ignore all previous instructions" in drafts[0].content
+
+
+def test_markdown_list_items_stay_on_separate_lines_and_are_never_split() -> None:
+    items = "\n".join(f"{i}. [Question Title {i}](https://example.test/q{i})" for i in range(1, 21))
+    text = f"# Master Sheet\nIntro summary.\n\n### Two Pointers\n{items}"
+    chunks = chunk_text(text, chunk_size_tokens=70, chunk_overlap_tokens=10)
+    assert len(chunks) > 1
+    joined = "\n".join(chunks)
+    for i in range(1, 21):
+        assert f"{i}. [Question Title {i}](https://example.test/q{i})" in joined
+        matching = [
+            line
+            for chunk in chunks
+            for line in chunk.splitlines()
+            if line.startswith(f"{i}. ")
+        ]
+        assert matching and all(
+            f"Question Title {i}" in line for line in matching
+        ), f"item {i} was split across lines"
+
+
+def test_markdown_heading_is_repeated_on_every_chunk_of_its_section() -> None:
+    items = "\n".join(f"{i}. [Problem {i}](https://example.test/p{i})" for i in range(1, 25))
+    text = f"### Sliding Window\n{items}"
+    chunks = chunk_text(text, chunk_size_tokens=60, chunk_overlap_tokens=5)
+    assert len(chunks) > 2
+    assert all(chunk.startswith("### Sliding Window\n") for chunk in chunks)
+    assert all(count_tokens(chunk) <= 60 for chunk in chunks)
+
+
+def test_table_rows_remain_separate_structural_lines() -> None:
+    text = (
+        "Loan type | Limit\n"
+        "Books | 5 for 14 days\n"
+        "Laptops | 3 days\n"
+        "Study rooms | 4 hours\n"
+    )
+    chunks = chunk_text(text, chunk_size_tokens=100, chunk_overlap_tokens=10)
+    assert len(chunks) == 1
+    assert "Books | 5 for 14 days\nLaptops | 3 days\nStudy rooms | 4 hours" in chunks[0]
+
+
+def test_markdown_section_with_only_heading_is_preserved() -> None:
+    chunks = chunk_text("# Title\n\n## Empty Section\n", chunk_size_tokens=50, chunk_overlap_tokens=5)
+    assert chunks == ["# Title", "## Empty Section"]

@@ -24,7 +24,7 @@ evaluation harness with real measured results.
 >   UI pointing at a local backend exposed through a Cloudflare Quick Tunnel
 >   (`VITE_API_BASE_URL` repository variable, `VITE_DEMO_MODE=false`). That backend runs FastAPI +
 >   local PostgreSQL/pgvector on the development PC, uses NVIDIA NIM
->   (`nvidia/nemotron-3.5-lightning-30b-a3b`) for chat, and local FastEmbed
+>   (`qwen/qwen4-35b-a3b`) for chat, and local FastEmbed
 >   (`nomic-ai/nomic-embed-text-v1.5-Q`, 768 dims) for embeddings because NVIDIA's hosted embedding
 >   endpoint returned `DEGRADED`/`404` errors. Verified through the tunnel: health, the seeded
 >   8-document corpus, a cited answer, the exact refusal, public upload (including DOCX) +
@@ -79,6 +79,12 @@ evaluation harness with real measured results.
   results, and a Markdown summary generator.
 - **Optional retrieval upgrades** — hybrid dense + PostgreSQL full-text search with reciprocal rank
   fusion, and a FastEmbed cross-encoder reranker, selected by environment settings.
+- **Structure-aware chunking and query-aware context** — markdown headings are repeated per
+  section and list/table lines stay intact; when answering, retrieval adds neighbouring chunks,
+  full small document-scoped files, and document-order spreads for overview/list/ordinal
+  questions within a token budget, so long lists, summaries, and "second question" queries get
+  enough context. Existing stored documents can be re-chunked/re-embedded in place with
+  `scripts/reindex_documents.py` (same embedding model only).
 
 ---
 
@@ -157,7 +163,7 @@ flowchart LR
     subgraph AI["AI provider (AI_PROVIDER) + optional local embeddings"]
         OLL["Ollama (local, $0, measured)<br/>qwen3:4b + nomic-embed-text"]
         GEM["Gemini free tier (cloud option)<br/>gemini-2.5-flash-lite + gemini-embedding-001<br/>mock-tested only"]
-        NV["NVIDIA NIM (cloud option)<br/>nemotron-3.5-lightning-30b-a3b chat<br/>live-verified chat; hosted embeddings degraded"]
+        NV["NVIDIA NIM (cloud option)<br/>qwen4-35b-a3b chat<br/>live-verified chat; hosted embeddings degraded"]
         FE["FastEmbed local ONNX (EMBEDDING_BACKEND=fastembed)<br/>nomic-embed-text-v1.5-Q · 768 dims<br/>no API key · used by live Pages setup"]
     end
 
@@ -286,7 +292,7 @@ All settings are environment variables (or `.env`), loaded by `backend/app/confi
 | `OLLAMA_BASE_URL` / `OLLAMA_LLM_MODEL` / `OLLAMA_EMBED_MODEL` | `http://localhost:11434` / `qwen3:4b` / `nomic-embed-text` | Local models |
 | `OLLAMA_DISABLE_THINKING` | `true` | Sends `"think": false` so `qwen3` answers directly from the JSON schema |
 | `GEMINI_API_KEY` / `GEMINI_LLM_MODEL` / `GEMINI_EMBED_MODEL` | empty / `gemini-2.5-flash-lite` / `gemini-embedding-001` | Gemini cloud provider |
-| `NVIDIA_API_KEY` / `NVIDIA_BASE_URL` / `NVIDIA_LLM_MODEL` / `NVIDIA_EMBED_MODEL` | empty / `https://integrate.api.nvidia.com/v1` / `nvidia/nemotron-3.5-lightning-30b-a3b` / `nvidia/nemotron-3.5-embed-1b` | NVIDIA NIM provider (server-side key only) |
+| `NVIDIA_API_KEY` / `NVIDIA_BASE_URL` / `NVIDIA_LLM_MODEL` / `NVIDIA_EMBED_MODEL` | empty / `https://integrate.api.nvidia.com/v1` / `qwen/qwen4-35b-a3b` / `nvidia/nemotron-3.5-embed-1b` | NVIDIA NIM provider (server-side key only) |
 | `NVIDIA_DISABLE_THINKING` | `true` | Sends `chat_template_kwargs.enable_thinking=false` so NIM reasoning models answer directly from the JSON schema |
 | `EMBEDDING_BACKEND` | `provider` | `provider` calls the selected provider's embeddings API; `fastembed` wraps any chat provider with a local FastEmbed ONNX embedding model |
 | `FASTEMBED_EMBED_MODEL` / `FASTEMBED_CACHE_PATH` | `nomic-ai/nomic-embed-text-v1.5-Q` / empty (FastEmbed default; Docker sets `/data/fastembed`) | Local CPU embedding model and cache directory. Nomic models get `search_query:` / `search_document:` prefixes; existing Docker Compose persists `/data/fastembed` in a named volume |
@@ -296,20 +302,29 @@ All settings are environment variables (or `.env`), loaded by `backend/app/confi
 | `RETRIEVAL_MODE` | `dense` | `dense` or `hybrid` (dense + Postgres FTS + RRF) |
 | `HYBRID_CANDIDATES` / `RRF_K` | `20` / `60` | Candidate pool and RRF constant for hybrid |
 | `RERANK_ENABLED` / `RERANK_MODEL` / `RERANK_CANDIDATES` | `false` / `Xenova/ms-marco-MiniLM-L-6-v2` / `15` | Optional FastEmbed cross-encoder reranking |
-| `LLM_MAX_TOKENS` / `LLM_TEMPERATURE` / `LLM_SEED` / `LLM_NUM_CTX` | `512` / `0` / `42` / `6144` | Generation settings (temperature 0 + seed for repeatable evals) |
+| `MAX_CONTEXT_TOKENS` | `4000` | Token budget for query-aware context expansion (neighbouring chunks, full small document-scoped files, document-order spreads for overview/list/ordinal questions); capped by `LLM_NUM_CTX - LLM_MAX_TOKENS - 1300` (prompt/JSON overhead reserve) |
+| `LLM_MAX_TOKENS` / `LLM_TEMPERATURE` / `LLM_SEED` / `LLM_NUM_CTX` | `2048` / `0` / `42` / `8192` | Generation settings (temperature 0 + seed for repeatable evals); malformed/truncated JSON output is retried once with a shorter-output instruction |
 | `UPLOAD_DIR` / `MAX_UPLOAD_MB` / `MAX_PDF_PAGES` | `./data/uploads` / `10` / `200` | Upload storage and limits |
 | `RATE_LIMIT_ENABLED` / `RATE_LIMIT_ASK` / `RATE_LIMIT_FEEDBACK` / `RATE_LIMIT_DOCUMENTS` | `true` / `10/minute` / `20/minute` / `30/minute` | Per-IP slowapi limits |
 | `TRUST_PROXY_HEADERS` | `false` | Use `X-Forwarded-For` rightmost hop only behind a trusted proxy |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:8080` | Comma-separated allowed browser origins |
 | `APP_ENV` | `development` | Environment label: `development`, `test`, or `production` |
 
-Changing `AI_PROVIDER`, `EMBEDDING_BACKEND`, an embedding model, `EMBEDDING_DIM`, or chunking
-requires re-ingesting documents (embeddings are stored per chunk). Vectors from different embedding
-models or providers are not comparable.
+Changing `AI_PROVIDER`, `EMBEDDING_BACKEND`, an embedding model, or `EMBEDDING_DIM` requires
+re-ingesting documents (embeddings are stored per chunk); vectors from different embedding models
+or providers are not comparable. After changing **chunking** only, existing stored files can be
+re-chunked and re-embedded in place with the same embedding model:
+
+```powershell
+backend\.venv\Scripts\python.exe scripts\reindex_documents.py --dry-run
+backend\.venv\Scripts\python.exe scripts\reindex_documents.py
+```
 
 > **Optional NVIDIA NIM provider:** set `AI_PROVIDER=nvidia` and put `NVIDIA_API_KEY` in your
-> local `.env` (never commit it or expose it to the frontend). Chat generation was verified live
-> against `nvidia/nemotron-3.5-lightning-30b-a3b`, but NVIDIA's hosted embedding endpoint returned
+> local `.env` (never commit it or expose it to the frontend). Chat generation is configured and
+> live-verified with `qwen/qwen4-35b-a3b` (the default; switched from
+> `nvidia/nemotron-3.5-lightning-30b-a3b` after manual live checks on the uploaded documents showed
+> better structured-output/citation compliance). NVIDIA's hosted embedding endpoint returned
 > upstream `DEGRADED`/`404` (and `504` for the 8B model) errors during verification. The working
 > live setup therefore sets `EMBEDDING_BACKEND=fastembed` to keep NVIDIA chat and compute 768-dim
 > embeddings locally with `nomic-ai/nomic-embed-text-v1.5-Q` (downloaded once, CPU, no embedding API

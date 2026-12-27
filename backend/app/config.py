@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     gemini_embed_model: str = "gemini-embedding-001"
     nvidia_api_key: str = ""
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
-    nvidia_llm_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    nvidia_llm_model: str = "qwen/qwen4-35b-a3b"
     nvidia_embed_model: str = "nvidia/nemotron-3.5-embed-1b"
     nvidia_disable_thinking: bool = True
     # Embeddings can use the provider's API (default) or a local CPU FastEmbed model. The local
@@ -60,11 +60,14 @@ class Settings(BaseSettings):
     rerank_enabled: bool = False
     rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     rerank_candidates: int = 15
+    # Additional context (neighbouring chunks, document overview/list/ordinal passages) added
+    # around the top-k hits, capped so the prompt still fits in the model context window.
+    max_context_tokens: int = 4000
 
-    llm_max_tokens: int = 512
+    llm_max_tokens: int = 2048
     llm_temperature: float = 0.0
     llm_seed: int = 42
-    llm_num_ctx: int = 6144
+    llm_num_ctx: int = 8192
     llm_timeout_seconds: float = 120.0
     embed_timeout_seconds: float = 60.0
 
@@ -110,6 +113,8 @@ class Settings(BaseSettings):
             raise ValueError("CHUNK_SIZE_TOKENS must be greater than CHUNK_OVERLAP_TOKENS")
         if self.top_k < 1:
             raise ValueError("TOP_K must be >= 1")
+        if self.max_context_tokens < 1:
+            raise ValueError("MAX_CONTEXT_TOKENS must be >= 1")
         if self.embedding_dim != 768:
             raise ValueError("EMBEDDING_DIM must be 768 (the database column is vector(768))")
         return self
