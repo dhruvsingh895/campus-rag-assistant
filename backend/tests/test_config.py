@@ -38,7 +38,7 @@ def test_defaults_match_local_ollama_stack() -> None:
         "rate_limit_feedback": "20/minute",
         "rate_limit_documents": "30/minute",
         "trust_proxy_headers": False,
-        "max_upload_mb": 10,
+        "max_upload_mb": 50,
         "gemini_llm_model": "gemini-2.5-flash-lite",
         "gemini_embed_model": "gemini-embedding-001",
         "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
@@ -51,7 +51,8 @@ def test_defaults_match_local_ollama_stack() -> None:
     }
     for name, value in expected.items():
         assert fields[name].default == value, name
-    assert _settings(max_upload_mb=10).max_upload_bytes == 10 * 1024 * 1024
+    assert _settings(max_upload_mb=50).max_upload_bytes == 50 * 1024 * 1024
+    assert _settings(max_upload_mb=12).max_upload_bytes == 12 * 1024 * 1024
 
 
 def test_database_url_scheme_is_normalized_for_hosted_postgres() -> None:

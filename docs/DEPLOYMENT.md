@@ -187,7 +187,7 @@ read-only static showcase with recorded answers and a browser-only file preview:
   (not the document refusal string). Server-side upload/delete and feedback are visibly disabled.
   No API keys or network requests are involved.
 - **Ask about your own file:** the Ask tab also accepts a local PDF, DOCX, TXT, MD, CSV, JSON, or
-  HTML file (up to 10 MB / 200 PDF pages). `pdfjs-dist` extracts PDF page text in the browser
+  HTML file (up to 50 MB / 200 PDF pages). `pdfjs-dist` extracts PDF page text in the browser
   (lazy-loaded worker chunk), `fflate` reads DOCX paragraphs and tables in document order (page 1),
   and UTF-8 text/HTML files are read locally with scripts/styles stripped (page 1). A line-aware,
   section-scoped BM25-style keyword ranker selects verbatim extracts with file/page citations, or
@@ -420,5 +420,5 @@ scheme and no trailing slash.
 | Answers cite wrong/irrelevant content after switching providers/embeddings | Old embeddings from another provider or embedding model remain in the DB; clear documents and re-ingest with the same embedding model used for queries |
 | Answers missed long lists/summaries or existing documents still use old chunking | Re-chunk/re-embed stored files in place with `scripts/reindex_documents.py` (same embedding model only); check `LLM_NUM_CTX` leaves room for `LLM_MAX_TOKENS` + `MAX_CONTEXT_TOKENS` |
 | Model JSON output was cut off (502 unreadable output) | The backend retries once with a shorter-output instruction; if it persists, raise `LLM_MAX_TOKENS`, lower `MAX_CONTEXT_TOKENS`, or ask a more specific question |
-| 413 on upload | File exceeds `MAX_UPLOAD_MB` (default 10 MB); nginx also caps bodies at 12 MB |
+| 413 on upload | File exceeds `MAX_UPLOAD_MB` (default 50 MB); nginx also caps bodies at 60 MB |
 | 429 on first request behind a proxy | `TRUST_PROXY_HEADERS` is wrong for the deployment |

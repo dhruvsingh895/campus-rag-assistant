@@ -112,7 +112,7 @@ variable `VITE_API_BASE_URL`:
     if typed exactly. Every answer card is tagged `recorded` and keeps the original filename, page,
     verbatim quote, full chunk passage, retrieval score, latency, and token counts.
   - **Ask about your own file (browser-only)** — the Ask tab accepts a local PDF, DOCX, TXT, MD,
-    CSV, JSON, or HTML file (up to 10 MB / 200 PDF pages). [`frontend/src/localDocumentQa.ts`](frontend/src/localDocumentQa.ts)
+    CSV, JSON, or HTML file (up to 50 MB / 200 PDF pages). [`frontend/src/localDocumentQa.ts`](frontend/src/localDocumentQa.ts)
     extracts PDF page text with `pdfjs-dist`, DOCX paragraphs and tables in document order with
     `fflate` (cited as page 1), and plain text from UTF-8 text/HTML files (HTML scripts/styles are
     stripped), then rebuilds line-aware, section-scoped passages (repairing line-wrap hyphenation
@@ -304,7 +304,7 @@ All settings are environment variables (or `.env`), loaded by `backend/app/confi
 | `RERANK_ENABLED` / `RERANK_MODEL` / `RERANK_CANDIDATES` | `false` / `Xenova/ms-marco-MiniLM-L-6-v2` / `15` | Optional FastEmbed cross-encoder reranking |
 | `MAX_CONTEXT_TOKENS` | `4000` | Token budget for query-aware context expansion (neighbouring chunks, full small document-scoped files, document-order spreads for overview/list/ordinal questions); capped by `LLM_NUM_CTX - LLM_MAX_TOKENS - 1300` (prompt/JSON overhead reserve) |
 | `LLM_MAX_TOKENS` / `LLM_TEMPERATURE` / `LLM_SEED` / `LLM_NUM_CTX` | `2048` / `0` / `42` / `8192` | Generation settings (temperature 0 + seed for repeatable evals); malformed/truncated JSON output is retried once with a shorter-output instruction |
-| `UPLOAD_DIR` / `MAX_UPLOAD_MB` / `MAX_PDF_PAGES` | `./data/uploads` / `10` / `200` | Upload storage and limits |
+| `UPLOAD_DIR` / `MAX_UPLOAD_MB` / `MAX_PDF_PAGES` | `./data/uploads` / `50` / `200` | Upload storage and limits |
 | `RATE_LIMIT_ENABLED` / `RATE_LIMIT_ASK` / `RATE_LIMIT_FEEDBACK` / `RATE_LIMIT_DOCUMENTS` | `true` / `10/minute` / `20/minute` / `30/minute` | Per-IP slowapi limits |
 | `TRUST_PROXY_HEADERS` | `false` | Use `X-Forwarded-For` rightmost hop only behind a trusted proxy |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:8080` | Comma-separated allowed browser origins |

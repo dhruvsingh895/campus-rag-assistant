@@ -1,7 +1,12 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { DEMO_MODE, deleteDocument, uploadDocument } from '../api';
 import { documentKind, formatBytes } from '../format';
-import { ACCEPT_ATTRIBUTE, SUPPORTED_TYPES_LABEL, isSupportedUploadName } from '../uploadSupport';
+import {
+  ACCEPT_ATTRIBUTE,
+  MAX_UPLOAD_MB,
+  SUPPORTED_TYPES_LABEL,
+  isSupportedUploadName,
+} from '../uploadSupport';
 import type { DocumentItem } from '../types';
 
 interface ManageViewProps {
@@ -134,7 +139,8 @@ function LiveManageView({ documents, onChanged }: ManageViewProps) {
             onChange={handleFileChange}
           />
           <p className="muted small">
-            {SUPPORTED_TYPES_LABEL} (UTF-8 text for text formats), up to 10 MB (default server limit).
+            {SUPPORTED_TYPES_LABEL} (UTF-8 text for text formats), up to {MAX_UPLOAD_MB} MB (default
+            server limit).
             Scanned image-only PDFs are rejected because there is no OCR. DOCX and text files are
             indexed as page 1. Duplicate files are ignored with a 409 response.
           </p>

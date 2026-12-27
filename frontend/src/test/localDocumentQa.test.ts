@@ -320,7 +320,7 @@ describe('browser-only local document Q&A', () => {
     const oversized = textFile('hello', 'big.txt');
     Object.defineProperty(oversized, 'size', { value: MAX_LOCAL_FILE_BYTES + 1 });
     await expect(loadLocalDocument(oversized)).rejects.toMatchObject({
-      message: 'File is too large. The maximum size is 10 MB.',
+      message: 'File is too large. The maximum size is 50 MB.',
     });
   });
 });

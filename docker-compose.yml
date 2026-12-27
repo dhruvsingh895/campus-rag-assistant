@@ -81,6 +81,8 @@ services:
       LLM_NUM_CTX: ${LLM_NUM_CTX:-8192}
       RETRIEVAL_MODE: ${RETRIEVAL_MODE:-dense}
       RERANK_ENABLED: ${RERANK_ENABLED:-false}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+      MAX_PDF_PAGES: ${MAX_PDF_PAGES:-200}
       UPLOAD_DIR: /data/uploads
       CORS_ORIGINS: http://localhost:8080,http://localhost:5173
       TRUST_PROXY_HEADERS: "false"

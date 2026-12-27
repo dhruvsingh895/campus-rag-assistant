@@ -104,8 +104,9 @@ limits.
   everyone, so validation, duplicate detection, and per-IP rate limits are the abuse controls.
 - Upload validation: extension whitelist (`.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.json`,
   `.html`, `.htm`), `%PDF-` magic bytes, DOCX ZIP container structure + entry-count/expanded-size
-  guards, strict UTF-8 decode for text formats, control-character and empty checks, 10 MB default
-  size cap (with early `Content-Length` 413), 200-page PDF cap, sanitized filenames, ignore client
+  guards, strict UTF-8 decode for text formats, control-character and empty checks, 50 MB default
+  size cap (with early `Content-Length` 413; raised from the original 10 MB), 200-page PDF cap,
+  sanitized filenames, ignore client
   `Content-Type`; SHA-256 duplicates → 409.
 - Rate limits via slowapi per client IP for `/api/ask`, `/api/feedback`, and `/api/documents`
   upload/delete routes; `TRUST_PROXY_HEADERS=false` by default, only reads the rightmost
@@ -294,7 +295,7 @@ and deletes supported files (PDF, DOCX, TXT, MD, CSV, JSON, HTML) without any ke
 uses a two-step confirm. The Ask tab can also upload a file and scope questions to it. API origin
 is build-time configurable (`VITE_API_BASE_URL`, empty = same origin through nginx proxy in
 Docker Compose). Dev proxy in `vite.config.ts`; production served by `nginx:alpine` with `/api/`
-proxying, gzip, security headers and a 12 MB body cap. Vitest + Testing Library cover the API
+proxying, gzip, security headers and a 60 MB body cap. Vitest + Testing Library cover the API
 client, answer/citation/refusal/feedback rendering and an App-level flow with mocked `fetch`.
 
 **Trade-offs.** No global state library or router: three tabs and one thread do not justify the

@@ -1,5 +1,10 @@
 import type { AskResponse, SourceItem } from './types';
-import { SUPPORTED_TYPES_LABEL, isSupportedUploadName } from './uploadSupport';
+import {
+  MAX_UPLOAD_BYTES,
+  MAX_UPLOAD_MB,
+  SUPPORTED_TYPES_LABEL,
+  isSupportedUploadName,
+} from './uploadSupport';
 
 /**
  * Browser-only fallback QA for the static GitHub Pages demo.
@@ -13,7 +18,7 @@ import { SUPPORTED_TYPES_LABEL, isSupportedUploadName } from './uploadSupport';
  */
 
 export const LOCAL_REFUSAL = "I couldn't find this in the documents.";
-export const MAX_LOCAL_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_LOCAL_FILE_BYTES = MAX_UPLOAD_BYTES;
 export const MAX_LOCAL_PDF_PAGES = 200;
 
 const MAX_CHUNK_CHARS = 900;
@@ -1520,7 +1525,7 @@ export async function loadLocalDocument(file: File): Promise<LocalDocument> {
     throw new LocalFileError('The file is empty.');
   }
   if (file.size > MAX_LOCAL_FILE_BYTES) {
-    throw new LocalFileError('File is too large. The maximum size is 10 MB.');
+    throw new LocalFileError(`File is too large. The maximum size is ${MAX_UPLOAD_MB} MB.`);
   }
 
   const data = await file.arrayBuffer();

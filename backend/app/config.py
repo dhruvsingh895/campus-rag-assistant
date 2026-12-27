@@ -73,7 +73,7 @@ class Settings(BaseSettings):
 
     # Uploads
     upload_dir: Path = Path("./data/uploads")
-    max_upload_mb: int = 10
+    max_upload_mb: int = 50
     max_pdf_pages: int = 200
 
     # Rate limits (slowapi limit strings, per client IP)

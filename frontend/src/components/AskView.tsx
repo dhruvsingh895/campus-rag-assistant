@@ -10,12 +10,17 @@ import { DEMO_MODE, DemoModeError, askQuestion, submitFeedback, uploadDocument }
 import { DEMO_SUGGESTED_QUESTIONS } from '../demoData';
 import { formatBytes } from '../format';
 import {
-  MAX_LOCAL_FILE_BYTES,
   answerFromLocalDocument,
   loadLocalDocument,
   type LocalDocument,
 } from '../localDocumentQa';
-import { ACCEPT_ATTRIBUTE, SUPPORTED_TYPES_LABEL, isSupportedUploadName } from '../uploadSupport';
+import {
+  ACCEPT_ATTRIBUTE,
+  MAX_UPLOAD_BYTES,
+  MAX_UPLOAD_MB,
+  SUPPORTED_TYPES_LABEL,
+  isSupportedUploadName,
+} from '../uploadSupport';
 import type { AskResponse, DocumentItem } from '../types';
 import { AnswerCard } from './AnswerCard';
 
@@ -140,8 +145,8 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
       setUploadError(`Only ${SUPPORTED_TYPES_LABEL} files are accepted.`);
       return;
     }
-    if (liveFile.size > MAX_LOCAL_FILE_BYTES) {
-      setUploadError('File is too large. The maximum size is 10 MB.');
+    if (liveFile.size > MAX_UPLOAD_BYTES) {
+      setUploadError(`File is too large. The maximum size is ${MAX_UPLOAD_MB} MB.`);
       return;
     }
     setUploading(true);
@@ -205,7 +210,7 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
         <div>
           <h3>Ask about your own file</h3>
           <p className="muted small">
-            Upload a {SUPPORTED_TYPES_LABEL} file (up to 10 MB). It is read and searched only in this
+            Upload a {SUPPORTED_TYPES_LABEL} file (up to {MAX_UPLOAD_MB} MB). It is read and searched only in this
             browser tab — nothing is sent anywhere and no LLM is called.
           </p>
         </div>

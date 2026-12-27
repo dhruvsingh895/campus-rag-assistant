@@ -57,6 +57,10 @@ services:
         value: "300"
       - key: CHUNK_OVERLAP_TOKENS
         value: "40"
+      - key: MAX_UPLOAD_MB
+        value: "50"
+      - key: MAX_PDF_PAGES
+        value: "200"
       # Render terminates TLS and overwrites X-Forwarded-For, so rate limiting can use the real client IP.
       - key: TRUST_PROXY_HEADERS
         value: "true"
