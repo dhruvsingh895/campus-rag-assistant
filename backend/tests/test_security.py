@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
+
 import pytest
 
 from app.security import (
@@ -10,6 +13,7 @@ from app.security import (
     sanitize_filename,
     validate_upload,
 )
+from tests.conftest import make_docx_bytes
 
 MAX_BYTES = 1024 * 1024
 
@@ -52,7 +56,34 @@ def test_validate_accepts_pdf_magic() -> None:
     assert result.extension == ".pdf"
 
 
-@pytest.mark.parametrize("filename", ["rules.docx", "rules.exe", "rules.html", "rules.pdf.exe", "rules"])
+def test_validate_accepts_docx_container() -> None:
+    data = make_docx_bytes(["Attendance policy", "Students must attend 80% of classes."])
+    result = validate_upload("policy.DOCX", data, MAX_BYTES)
+    assert result.filename == "policy.DOCX"
+    assert result.extension == ".docx"
+    assert (
+        result.content_type
+        == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+
+
+def test_validate_accepts_common_text_formats() -> None:
+    cases = {
+        "notes.md": ("# Rules\n\nAttend 80%.", "text/markdown"),
+        "fees.csv": ("item,amount\nTuition,1200\n", "text/csv"),
+        "policy.json": ('{"attendance": "80%"}', "application/json"),
+        "page.html": ("<p>Library hours 08:00-22:00</p>", "text/html"),
+        "page.htm": ("<p>Library hours 08:00-22:00</p>", "text/html"),
+    }
+    for filename, (text, expected_type) in cases.items():
+        result = validate_upload(filename, text.encode(), MAX_BYTES)
+        assert result.content_type == expected_type
+
+
+@pytest.mark.parametrize(
+    "filename",
+    ["rules.exe", "rules.xlsx", "rules.pptx", "rules.pdf.exe", "rules", "rules.doc"],
+)
 def test_validate_rejects_unsupported_extensions(filename: str) -> None:
     with pytest.raises(UploadError) as info:
         validate_upload(filename, b"hello", MAX_BYTES)
@@ -63,6 +94,28 @@ def test_validate_rejects_fake_pdf_extension() -> None:
     with pytest.raises(UploadError) as info:
         validate_upload("fake.pdf", b"this is not a pdf", MAX_BYTES)
     assert info.value.status_code == 400
+
+
+def test_validate_rejects_fake_and_oversized_docx_archives() -> None:
+    with pytest.raises(UploadError) as info:
+        validate_upload("fake.docx", b"not a zip", MAX_BYTES)
+    assert info.value.status_code == 400
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+    with pytest.raises(UploadError) as info:
+        validate_upload("missing_body.docx", buffer.getvalue(), MAX_BYTES)
+    assert info.value.status_code == 400
+
+    # A ZIP that expands far beyond the upload cap is rejected before extraction.
+    bomb_buffer = io.BytesIO()
+    with zipfile.ZipFile(bomb_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", b"0" * (60 * 1024 * 1024))
+    with pytest.raises(UploadError) as info:
+        validate_upload("bomb.docx", bomb_buffer.getvalue(), MAX_BYTES)
+    assert info.value.status_code == 413
 
 
 def test_validate_rejects_invalid_utf8() -> None:

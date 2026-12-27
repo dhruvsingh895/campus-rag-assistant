@@ -35,7 +35,7 @@ describe('extractErrorMessage', () => {
 
   it('falls back to status-specific messages', () => {
     expect(extractErrorMessage(null, 429)).toMatch(/Too many requests/);
-    expect(extractErrorMessage({}, 401)).toMatch(/admin key/i);
+    expect(extractErrorMessage({}, 401)).toMatch(/not allowed/i);
     expect(extractErrorMessage('nope', 418)).toBe('Request failed with status 418.');
   });
 });
@@ -102,34 +102,36 @@ describe('api client', () => {
     });
   });
 
-  it('sends the admin key header and FormData when uploading', async () => {
+  it('uploads FormData without requiring any auth header', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(jsonResponse({ id: 'd1', filename: 'notes.txt' }, 201));
+      .mockResolvedValue(jsonResponse({ id: 'd1', filename: 'notes.docx' }, 201));
     vi.stubGlobal('fetch', fetchMock);
-    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    const file = new File(['PK\x03\x04'], 'notes.docx', {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
 
-    const document = await uploadDocument(file, 'secret-key');
+    const document = await uploadDocument(file);
 
-    expect(document.filename).toBe('notes.txt');
+    expect(document.filename).toBe('notes.docx');
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/documents');
     expect(init.method).toBe('POST');
-    expect(init.headers).toEqual({ 'X-Admin-Key': 'secret-key' });
+    expect(init.headers).toBeUndefined();
     expect(init.body).toBeInstanceOf(FormData);
     const uploaded = (init.body as FormData).get('file') as File;
-    expect(uploaded.name).toBe('notes.txt');
+    expect(uploaded.name).toBe('notes.docx');
   });
 
-  it('handles 204 No Content for deletes', async () => {
+  it('handles 204 No Content for public deletes', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(deleteDocument('doc-1', 'secret-key')).resolves.toBeUndefined();
+    await expect(deleteDocument('doc-1')).resolves.toBeUndefined();
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/documents/doc-1');
     expect(init.method).toBe('DELETE');
-    expect(init.headers).toEqual({ 'X-Admin-Key': 'secret-key' });
+    expect(init.headers).toBeUndefined();
   });
 
   it('reports status 0 for unreachable servers as ApiError', async () => {

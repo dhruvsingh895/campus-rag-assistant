@@ -619,7 +619,6 @@ def test_build_provider_selects_provider_from_settings() -> None:
     ollama_settings = Settings(
         _env_file=None,
         ai_provider="ollama",
-        admin_api_key="x" * 30,
         app_env="development",
     )
     ollama = build_provider(ollama_settings)
@@ -630,20 +629,20 @@ def test_build_provider_selects_provider_from_settings() -> None:
 
     with pytest.raises(AIProviderError, match="GEMINI_API_KEY"):
         build_provider(
-            Settings(_env_file=None, ai_provider="gemini", gemini_api_key="", admin_api_key="x" * 30)
+            Settings(_env_file=None, ai_provider="gemini", gemini_api_key="")
         )
     gemini = build_provider(
-        Settings(_env_file=None, ai_provider="gemini", gemini_api_key="k", admin_api_key="x" * 30)
+        Settings(_env_file=None, ai_provider="gemini", gemini_api_key="k")
     )
     assert isinstance(gemini, GeminiProvider) and gemini.llm_model == "gemini-2.5-flash-lite"
     gemini.close()
 
     with pytest.raises(AIProviderError, match="NVIDIA_API_KEY"):
         build_provider(
-            Settings(_env_file=None, ai_provider="nvidia", nvidia_api_key="", admin_api_key="x" * 30)
+            Settings(_env_file=None, ai_provider="nvidia", nvidia_api_key="")
         )
     nvidia = build_provider(
-        Settings(_env_file=None, ai_provider="nvidia", nvidia_api_key="nv-test", admin_api_key="x" * 30)
+        Settings(_env_file=None, ai_provider="nvidia", nvidia_api_key="nv-test")
     )
     assert isinstance(nvidia, NvidiaProvider) and isinstance(nvidia, AIProvider)
     assert nvidia.llm_model == "nvidia/nemotron-3.5-lightning-30b-a3b"
@@ -658,7 +657,6 @@ def test_build_provider_selects_provider_from_settings() -> None:
             ai_provider="nvidia",
             nvidia_api_key="nv-test",
             embedding_backend="fastembed",
-            admin_api_key="x" * 30,
         )
     )
     assert isinstance(local_embed, FastEmbedEmbeddingProvider)

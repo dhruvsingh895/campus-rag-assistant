@@ -6,7 +6,7 @@ import pytest
 
 from app.chunking import chunk_pages, chunk_text, count_tokens
 from app.extraction import ExtractionError, PageText, clean_text, extract_pages
-from tests.conftest import make_pdf_bytes
+from tests.conftest import make_docx_bytes, make_pdf_bytes
 
 
 def _sentences(count: int, prefix: str = "Sentence") -> str:
@@ -38,6 +38,56 @@ def test_extract_txt_rejects_invalid_utf8_and_empty() -> None:
     with pytest.raises(ExtractionError) as info:
         extract_pages(b"   ", ".txt", max_pages=10)
     assert info.value.status_code == 422
+
+
+def test_extract_docx_paragraphs_and_tables_as_page_one() -> None:
+    data = make_docx_bytes(
+        ["Library Services", "The library is open from 08:00 to 22:00 on weekdays."],
+        table_rows=[["Loan type", "Limit"], ["Books", "5 for 14 days"]],
+    )
+    pages = extract_pages(data, ".docx", max_pages=10)
+    assert len(pages) == 1
+    assert pages[0].page_number == 1
+    assert "Library Services" in pages[0].text
+    assert "08:00 to 22:00" in pages[0].text
+    assert "Books | 5 for 14 days" in pages[0].text
+
+
+def test_extract_docx_rejects_corrupt_and_empty_documents() -> None:
+    with pytest.raises(ExtractionError) as info:
+        extract_pages(b"PK\x03\x04not a real docx", ".docx", max_pages=10)
+    assert info.value.status_code == 400
+
+    empty = make_docx_bytes(["   "])
+    with pytest.raises(ExtractionError) as info:
+        extract_pages(empty, ".docx", max_pages=10)
+    assert info.value.status_code == 422
+
+
+def test_extract_html_strips_tags_scripts_and_styles() -> None:
+    html = (
+        b"<html><head><style>p{color:red}</style></head>"
+        b"<body><h1>Exam Rules</h1><p>Final exams are closed-book.</p>"
+        b"<script>alert('ignored')</script></body></html>"
+    )
+    pages = extract_pages(html, ".html", max_pages=10)
+    assert len(pages) == 1
+    assert "Exam Rules" in pages[0].text
+    assert "closed-book" in pages[0].text
+    assert "color:red" not in pages[0].text
+    assert "alert" not in pages[0].text
+
+
+def test_extract_text_formats_use_page_one() -> None:
+    for extension, content in {
+        ".md": b"# Attendance\n\nAttend at least 80% of classes.",
+        ".csv": b"item,amount\nTuition,1200\n",
+        ".json": b'{"attendance": "80% of classes"}',
+        ".htm": b"<p>Library closes at 22:00.</p>",
+    }.items():
+        pages = extract_pages(content, extension, max_pages=10)
+        assert pages[0].page_number == 1
+        assert pages[0].text
 
 
 def test_extract_pdf_preserves_page_numbers() -> None:

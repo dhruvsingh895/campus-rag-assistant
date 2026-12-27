@@ -57,10 +57,10 @@ describe('static demo mode', () => {
     await expect(submitFeedback({ query_id: 'demo-q006', helpful: true })).rejects.toBeInstanceOf(
       DemoModeError,
     );
-    await expect(uploadDocument(new File(['hello'], 'notes.txt'), 'key')).rejects.toBeInstanceOf(
+    await expect(uploadDocument(new File(['hello'], 'notes.txt'))).rejects.toBeInstanceOf(
       DemoModeError,
     );
-    await expect(deleteDocument('doc-1', 'key')).rejects.toBeInstanceOf(DemoModeError);
+    await expect(deleteDocument('doc-1')).rejects.toBeInstanceOf(DemoModeError);
 
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -123,7 +123,7 @@ describe('static demo mode', () => {
       'my_policy.txt',
       { type: 'text/plain' },
     );
-    fireEvent.change(screen.getByLabelText('Choose a PDF or TXT'), {
+    fireEvent.change(screen.getByLabelText('Choose a PDF, DOCX, or text file'), {
       target: { files: [file] },
     });
 
@@ -162,7 +162,7 @@ describe('static demo mode', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('shows the document snapshot and disables admin changes', async () => {
+  it('shows the document snapshot and disables document changes in static mode', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -177,12 +177,12 @@ describe('static demo mode', () => {
     expect(screen.getByText('Static snapshot')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Admin' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Manage' }));
     expect(
       screen.getByText('Uploads and deletions are disabled in the static GitHub Pages demo.'),
     ).toBeTruthy();
-    expect(screen.getByText(/no backend, database, or admin key/)).toBeTruthy();
-    expect(screen.queryByLabelText('Admin key')).toBeNull();
+    expect(screen.getByText(/no backend or database/)).toBeTruthy();
+    expect(document.querySelector('input[type="password"]')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

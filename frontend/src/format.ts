@@ -21,7 +21,16 @@ export function formatDate(iso: string): string {
   });
 }
 
-export function documentKind(contentType: string, filename: string): 'PDF' | 'TXT' {
-  if (contentType.includes('pdf') || filename.toLowerCase().endsWith('.pdf')) return 'PDF';
+export type DocumentKind = 'PDF' | 'DOCX' | 'TXT' | 'MD' | 'CSV' | 'JSON' | 'HTML';
+
+export function documentKind(contentType: string, filename: string): DocumentKind {
+  const type = contentType.toLowerCase();
+  const name = filename.toLowerCase();
+  if (type.includes('pdf') || name.endsWith('.pdf')) return 'PDF';
+  if (type.includes('wordprocessingml') || name.endsWith('.docx')) return 'DOCX';
+  if (type.includes('markdown') || name.endsWith('.md')) return 'MD';
+  if (type.includes('csv') || name.endsWith('.csv')) return 'CSV';
+  if (type.includes('json') || name.endsWith('.json')) return 'JSON';
+  if (type.includes('html') || name.endsWith('.html') || name.endsWith('.htm')) return 'HTML';
   return 'TXT';
 }

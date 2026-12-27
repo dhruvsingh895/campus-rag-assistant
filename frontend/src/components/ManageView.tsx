@@ -1,57 +1,50 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { readStoredAdminKey, storeAdminKey } from '../adminKey';
 import { DEMO_MODE, deleteDocument, uploadDocument } from '../api';
 import { documentKind, formatBytes } from '../format';
+import { ACCEPT_ATTRIBUTE, SUPPORTED_TYPES_LABEL, isSupportedUploadName } from '../uploadSupport';
 import type { DocumentItem } from '../types';
 
-interface AdminViewProps {
+interface ManageViewProps {
   documents: DocumentItem[];
   onChanged: () => Promise<void> | void;
 }
 
-export function AdminView(props: AdminViewProps) {
-  return DEMO_MODE ? <DemoAdminView documents={props.documents} /> : <LiveAdminView {...props} />;
+export function ManageView(props: ManageViewProps) {
+  return DEMO_MODE ? <DemoManageView documents={props.documents} /> : <LiveManageView {...props} />;
 }
 
-function DemoAdminView({ documents }: { documents: DocumentItem[] }) {
+function DemoManageView({ documents }: { documents: DocumentItem[] }) {
   return (
-    <section className="panel" aria-label="Admin">
+    <section className="panel" aria-label="Manage documents">
       <div className="panel__header">
         <div>
-          <h2>Admin: manage documents</h2>
+          <h2>Manage documents</h2>
           <p className="muted">Uploads and deletions are disabled in the static GitHub Pages demo.</p>
         </div>
       </div>
       <p className="notice notice--demo">
-        This showcase has no backend, database, or admin key. It only replays recorded answers and
-        shows a snapshot of the {documents.length} sample documents.
+        This showcase has no backend or database. It only replays recorded answers and shows a
+        snapshot of the {documents.length} sample documents.
       </p>
       <p className="muted">
-        To ask questions about your own PDF or TXT on this static page, use the{' '}
+        To ask questions about your own PDF, DOCX, or text file on this static page, use the{' '}
         <strong>Ask about your own file</strong> box on the <strong>Ask</strong> tab: it parses and
         searches the file only in your browser (extractive preview, no LLM). To upload files to the
-        shared live index, run the full stack locally with the <code>X-Admin-Key</code> header, or
-        deploy the backend and set <code>VITE_API_BASE_URL</code> for a live frontend build. See the
-        repository README and <code>docs/DEPLOYMENT.md</code>.
+        shared live index, run the full stack locally, or deploy the backend and set{' '}
+        <code>VITE_API_BASE_URL</code> for a live frontend build. See the repository README and{' '}
+        <code>docs/DEPLOYMENT.md</code>.
       </p>
     </section>
   );
 }
 
-function LiveAdminView({ documents, onChanged }: AdminViewProps) {
-  const [adminKey, setAdminKey] = useState(readStoredAdminKey);
+function LiveManageView({ documents, onChanged }: ManageViewProps) {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  function handleKeyChange(event: ChangeEvent<HTMLInputElement>) {
-    const value = event.target.value;
-    setAdminKey(value);
-    storeAdminKey(value);
-  }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     setMessage(null);
@@ -61,21 +54,17 @@ function LiveAdminView({ documents, onChanged }: AdminViewProps) {
   async function handleUpload(event: FormEvent) {
     event.preventDefault();
     if (!file) {
-      setMessage({ kind: 'error', text: 'Choose a PDF or TXT file first.' });
+      setMessage({ kind: 'error', text: 'Choose a file first.' });
       return;
     }
-    if (!/\.(pdf|txt)$/i.test(file.name)) {
-      setMessage({ kind: 'error', text: 'Only .pdf and .txt files are accepted.' });
-      return;
-    }
-    if (!adminKey.trim()) {
-      setMessage({ kind: 'error', text: 'Enter the admin key before uploading.' });
+    if (!isSupportedUploadName(file.name)) {
+      setMessage({ kind: 'error', text: `Only ${SUPPORTED_TYPES_LABEL} files are accepted.` });
       return;
     }
     setUploading(true);
     setMessage(null);
     try {
-      const document = await uploadDocument(file, adminKey.trim());
+      const document = await uploadDocument(file);
       setMessage({
         kind: 'success',
         text: `Uploaded "${document.filename}" — ${document.page_count} page(s), ${document.chunk_count} chunk(s)${
@@ -96,14 +85,10 @@ function LiveAdminView({ documents, onChanged }: AdminViewProps) {
   }
 
   async function handleDelete(document: DocumentItem) {
-    if (!adminKey.trim()) {
-      setMessage({ kind: 'error', text: 'Enter the admin key before deleting.' });
-      return;
-    }
     setDeletingId(document.id);
     setMessage(null);
     try {
-      await deleteDocument(document.id, adminKey.trim());
+      await deleteDocument(document.id);
       setMessage({ kind: 'success', text: `Deleted "${document.filename}".` });
       setConfirmId(null);
       await onChanged();
@@ -118,28 +103,15 @@ function LiveAdminView({ documents, onChanged }: AdminViewProps) {
   }
 
   return (
-    <section className="panel" aria-label="Admin">
+    <section className="panel" aria-label="Manage documents">
       <div className="panel__header">
         <div>
-          <h2>Admin: manage documents</h2>
+          <h2>Manage documents</h2>
           <p className="muted">
-            Uploads and deletions require the <code>X-Admin-Key</code> header. The key stays in this
-            browser tab's session storage and is never written to the app's database.
+            Upload or delete documents in the shared index. No sign-in or key is required; everyone
+            who opens this site can add and remove files.
           </p>
         </div>
-      </div>
-
-      <div className="admin-key">
-        <label htmlFor="admin-key">Admin key</label>
-        <input
-          id="admin-key"
-          type="password"
-          value={adminKey}
-          onChange={handleKeyChange}
-          placeholder="Enter ADMIN_API_KEY"
-          autoComplete="off"
-          spellCheck={false}
-        />
       </div>
 
       {message && (
@@ -158,12 +130,13 @@ function LiveAdminView({ documents, onChanged }: AdminViewProps) {
             id="doc-file"
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.txt,application/pdf,text/plain"
+            accept={ACCEPT_ATTRIBUTE}
             onChange={handleFileChange}
           />
           <p className="muted small">
-            PDF or plain-text UTF-8, up to 10 MB (default server limit). Scanned image-only PDFs are
-            rejected because there is no OCR. Duplicate files are ignored with a 409 response.
+            {SUPPORTED_TYPES_LABEL} (UTF-8 text for text formats), up to 10 MB (default server limit).
+            Scanned image-only PDFs are rejected because there is no OCR. DOCX and text files are
+            indexed as page 1. Duplicate files are ignored with a 409 response.
           </p>
         </div>
         <button type="submit" className="btn btn--primary" disabled={uploading || !file}>
@@ -171,7 +144,7 @@ function LiveAdminView({ documents, onChanged }: AdminViewProps) {
         </button>
       </form>
 
-      <h3 className="admin-subtitle">Manage indexed documents</h3>
+      <h3 className="manage-subtitle">Manage indexed documents</h3>
       {documents.length === 0 ? (
         <p className="notice">No documents yet.</p>
       ) : (

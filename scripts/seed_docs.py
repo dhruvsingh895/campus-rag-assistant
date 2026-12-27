@@ -3,9 +3,9 @@
 Works against local Docker Compose, a local uvicorn server, or a deployed backend:
 
     backend/.venv/Scripts/python.exe scripts/seed_docs.py \
-        --base-url http://localhost:8000 --admin-key <ADMIN_API_KEY>
+        --base-url http://localhost:8000
 
-Existing files (HTTP 409 duplicate) are reported and skipped.
+Uploads are public. Existing files (HTTP 409 duplicate) are reported and skipped.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DOCS_DIR = ROOT / "sample_docs"
+SUPPORTED_SUFFIXES = {".pdf", ".docx", ".txt", ".md", ".csv", ".json", ".html", ".htm"}
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://localhost:8000")
-    parser.add_argument("--admin-key", required=True)
     parser.add_argument("--docs-dir", type=Path, default=DEFAULT_DOCS_DIR)
     parser.add_argument("--timeout", type=float, default=180.0, help="Per-request timeout in seconds")
     return parser.parse_args()
@@ -33,12 +33,11 @@ def main() -> int:
     args = parse_args()
     base_url = args.base_url.rstrip("/")
     docs_dir: Path = args.docs_dir
-    files = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() in {".pdf", ".txt"})
+    files = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() in SUPPORTED_SUFFIXES)
     if not files:
-        print(f"No PDF/TXT files found in {docs_dir}")
+        print(f"No supported documents found in {docs_dir}")
         return 1
 
-    headers = {"X-Admin-Key": args.admin_key}
     uploaded = skipped = failed = 0
     with httpx.Client(base_url=base_url, timeout=args.timeout) as client:
         try:
@@ -56,7 +55,6 @@ def main() -> int:
                 with path.open("rb") as handle:
                     response = client.post(
                         "/api/documents",
-                        headers=headers,
                         files={"file": (path.name, handle)},
                     )
             except httpx.HTTPError as exc:

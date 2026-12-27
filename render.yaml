@@ -28,9 +28,6 @@ services:
         fromDatabase:
           name: campus-rag-db
           property: connectionString
-      # Render generates a strong value; copy it from the dashboard to upload documents.
-      - key: ADMIN_API_KEY
-        generateValue: true
       # Public hosting defaults to the Gemini free tier because free instances have no GPU for Ollama.
       # The Gemini path is implemented and unit-tested with mocks only - see README limitations.
       # Optional third provider: set AI_PROVIDER=nvidia and add NVIDIA_API_KEY (see docs/DEPLOYMENT.md).
@@ -64,5 +61,5 @@ services:
         value: "10/minute"
       - key: RATE_LIMIT_FEEDBACK
         value: "20/minute"
-      - key: RATE_LIMIT_ADMIN
+      - key: RATE_LIMIT_DOCUMENTS
         value: "30/minute"

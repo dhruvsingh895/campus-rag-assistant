@@ -1,4 +1,4 @@
-"""Admin-only endpoints: upload and delete documents."""
+"""Document endpoints: upload/index and delete. Open to everyone; abuse is limited by rate limits."""
 
 from __future__ import annotations
 
@@ -13,13 +13,9 @@ from app.db import get_db
 from app.ingestion import delete_document, ingest_document
 from app.rate_limit import limiter
 from app.schemas import DocumentResponse
-from app.security import UploadError, verify_admin_key
+from app.security import UploadError
 
-router = APIRouter(
-    prefix="/api/documents",
-    tags=["admin"],
-    dependencies=[Depends(verify_admin_key)],
-)
+router = APIRouter(prefix="/api/documents", tags=["documents"])
 _settings = get_settings()
 
 
@@ -27,9 +23,9 @@ _settings = get_settings()
     "",
     response_model=DocumentResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Upload and index a PDF or TXT file (admin only)",
+    summary="Upload and index a PDF, Word, or text document",
 )
-@limiter.limit(_settings.rate_limit_admin)
+@limiter.limit(_settings.rate_limit_documents)
 def upload_document(
     request: Request,
     file: UploadFile = File(...),
@@ -48,7 +44,7 @@ def upload_document(
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
-@limiter.limit(_settings.rate_limit_admin)
+@limiter.limit(_settings.rate_limit_documents)
 def remove_document(
     request: Request,
     document_id: UUID,

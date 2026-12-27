@@ -1,12 +1,20 @@
-"""Text extraction: PDF pages via PyMuPDF and UTF-8 text files."""
+"""Text extraction: PDF pages via PyMuPDF, DOCX via python-docx, and UTF-8 text formats."""
 
 from __future__ import annotations
 
+import io
 import re
 import unicodedata
 from dataclasses import dataclass
+from html.parser import HTMLParser
 
 import pymupdf
+from docx import Document as DocxDocument
+from docx.oxml.ns import qn
+from docx.table import Table
+from docx.text.paragraph import Paragraph
+
+TEXT_EXTENSIONS = frozenset({".txt", ".md", ".csv", ".json", ".html", ".htm"})
 
 
 class ExtractionError(Exception):
@@ -51,21 +59,155 @@ def clean_text(raw: str) -> str:
     return "\n".join(lines).strip()
 
 
+class _HtmlTextExtractor(HTMLParser):
+    """Small stdlib HTML-to-text extractor that skips scripts, styles and metadata."""
+
+    _SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "svg"})
+    _BLOCK_TAGS = frozenset(
+        {
+            "address",
+            "article",
+            "aside",
+            "blockquote",
+            "br",
+            "dd",
+            "div",
+            "dl",
+            "dt",
+            "figcaption",
+            "figure",
+            "footer",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "header",
+            "hr",
+            "li",
+            "main",
+            "nav",
+            "ol",
+            "p",
+            "pre",
+            "section",
+            "table",
+            "td",
+            "th",
+            "tr",
+            "ul",
+        }
+    )
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: list[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self._SKIP_TAGS:
+            self._skip_depth += 1
+        elif tag in {"br", "hr"}:
+            self._parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self._SKIP_TAGS:
+            if self._skip_depth:
+                self._skip_depth -= 1
+        elif tag in self._BLOCK_TAGS:
+            self._parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0:
+            self._parts.append(data)
+
+    def get_text(self) -> str:
+        return "".join(self._parts)
+
+
 def extract_pages(data: bytes, extension: str, max_pages: int) -> list[PageText]:
-    """Extract cleaned text per 1-based page number. Text files are page 1."""
-    if extension == ".txt":
+    """Extract cleaned text per 1-based page number.
+
+    PDFs preserve their real page numbers. DOCX and text formats have no fixed layout pages,
+    so their content is indexed as page 1.
+    """
+    if extension in TEXT_EXTENSIONS:
         try:
-            text = clean_text(data.decode("utf-8-sig"))
+            text = data.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise ExtractionError(400, "Text files must be UTF-8 encoded.") from exc
-        if not text:
-            raise ExtractionError(422, "The text file contains no readable text.")
-        return [PageText(page_number=1, text=text)]
+        if extension in {".html", ".htm"}:
+            parser = _HtmlTextExtractor()
+            parser.feed(text)
+            parser.close()
+            text = parser.get_text()
+        cleaned = clean_text(text)
+        if not cleaned:
+            raise ExtractionError(422, "The file contains no readable text.")
+        return [PageText(page_number=1, text=cleaned)]
 
     if extension == ".pdf":
         return _extract_pdf_pages(data, max_pages)
 
+    if extension == ".docx":
+        return _extract_docx_pages(data)
+
     raise ExtractionError(415, "Unsupported file type.")
+
+
+def _docx_paragraph_text(paragraph: Paragraph) -> str:
+    """Collect visible text including hyperlinks, tabs and soft line breaks."""
+    parts: list[str] = []
+    for node in paragraph._p.iter():
+        tag = node.tag
+        if tag == qn("w:t") and node.text:
+            parts.append(node.text)
+        elif tag == qn("w:tab"):
+            parts.append("\t")
+        elif tag in {qn("w:br"), qn("w:cr")}:
+            parts.append("\n")
+    return "".join(parts)
+
+
+def _docx_cell_text(cell) -> str:
+    return " ".join(
+        text
+        for text in (_docx_paragraph_text(paragraph).strip() for paragraph in cell.paragraphs)
+        if text
+    )
+
+
+def _extract_docx_pages(data: bytes) -> list[PageText]:
+    try:
+        document = DocxDocument(io.BytesIO(data))
+    except Exception as exc:  # python-docx/lxml raise several error types for malformed packages
+        raise ExtractionError(400, "Could not read the DOCX: the file is corrupted or malformed.") from exc
+
+    blocks: list[str] = []
+    for child in document.element.body.iterchildren():
+        if child.tag == qn("w:p"):
+            text = _docx_paragraph_text(Paragraph(child, document)).strip()
+            if text:
+                blocks.append(text)
+        elif child.tag == qn("w:tbl"):
+            table = Table(child, document)
+            for row in table.rows:
+                cells: list[str] = []
+                previous = None
+                for cell in row.cells:
+                    cell_text = _docx_cell_text(cell)
+                    # Horizontally merged cells repeat the same text in python-docx.
+                    if cell_text and cell_text != previous:
+                        cells.append(cell_text)
+                    previous = cell_text
+                if cells:
+                    blocks.append(" | ".join(cells))
+
+    cleaned = clean_text("\n".join(blocks))
+    if not cleaned:
+        raise ExtractionError(422, "The Word document contains no readable text.")
+    return [PageText(page_number=1, text=cleaned)]
 
 
 def _extract_pdf_pages(data: bytes, max_pages: int) -> list[PageText]:

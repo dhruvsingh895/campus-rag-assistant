@@ -15,8 +15,8 @@ NVIDIA RTX 3050 Laptop GPU with 4 GB VRAM, 14 GB RAM, local Ollama with `qwen3:4
 runs for $0 locally and can later move to free-tier hosting.
 
 **Plan.**
-- Lock the product contract: answers must be grounded only in uploaded PDF/TXT files and carry
-  source file + page + quoted passage; refusal string is exactly
+- Lock the product contract: answers must be grounded only in uploaded documents (PDF, DOCX, and
+  UTF-8 text formats) and carry source file + page + quoted passage; refusal string is exactly
   `I couldn't find this in the documents.`
 - Pick a stack that is simple, common in job postings, and free: FastAPI + SQLAlchemy 2,
   PostgreSQL 17 + pgvector, React + Vite + TypeScript, Docker Compose.
@@ -55,8 +55,9 @@ citations → persist query log, with a refusal-safe contract.
 **Plan.**
 - Tables: `documents` (metadata, SHA-256, storage path), `chunks` (`vector(768)` embedding,
   generated `content_tsv` for FTS, HNSW index), `queries` (logs), `feedback` (one row per query).
-- Extraction: PyMuPDF text per page for PDFs, strict UTF-8 decode for TXT. Page number is kept
-  on every chunk so citations point to a real page.
+- Extraction: PyMuPDF text per page for PDFs, python-docx paragraphs/tables for DOCX, and strict
+  UTF-8 text for TXT/Markdown/CSV/JSON plus HTML text extraction (scripts/styles stripped). PDFs
+  keep real page numbers; DOCX and text formats are indexed as page 1.
 - Chunking: page-scoped, sentence-aware, `tiktoken cl100k_base` tokens; initial default was 500
   tokens with 60-token overlap, later changed to 300/40 after the Stage 5 dev experiments.
 - Retrieval baseline: cosine dense top-k (k=5). Hybrid path (dense + `websearch_to_tsquery` +
@@ -74,8 +75,8 @@ citations → persist query log, with a refusal-safe contract.
   citations stay page-accurate at the cost of slightly uneven chunk sizes.
 - *Sentence-aware token splitting* (tiktoken) is slower to import than character splitting but
   gives deterministic token budgets that line up with LLM context limits.
-- *Synchronous ingestion* is simpler to reason about and fine for a handful of admin uploads; a
-  public multi-tenant product would need a background queue.
+- *Synchronous ingestion* is simpler to reason about and fine for interactive public uploads; a
+  high-volume or multi-tenant product would need a background queue.
 
 **Test steps.**
 ```powershell
@@ -95,17 +96,20 @@ Also smoke-test ingestion against real Ollama via the API (see Stage 3 test step
 ## Stage 3 — Security, validation, and API hardening
 
 **Goal.** Public demo is safe against cost/abuse, malformed uploads, and prompt injection hidden
-in documents; admin operations are protected.
+in documents; document upload/delete is public by design and still bounded by validation and rate
+limits.
 
 **Plan.**
-- `X-Admin-Key` header for upload/delete, compared with `secrets.compare_digest`; strong key
-  (≥ 24 chars) enforced when `APP_ENV=production`.
-- Upload validation: extension whitelist `.pdf`/`.txt`, `%PDF-` magic bytes, strict UTF-8 TXT,
-  control-character and empty checks, 10 MB default size cap (with early `Content-Length` 413),
-  200-page cap, sanitized filenames, ignore client `Content-Type`; SHA-256 duplicates → 409.
-- Rate limits via slowapi per client IP for `/api/ask`, `/api/feedback`, and admin routes;
-  `TRUST_PROXY_HEADERS=false` by default, only reads the rightmost `X-Forwarded-For` hop when
-  explicitly enabled.
+- Public upload/delete routes with no browser credential or sign-in; the shared index is open to
+  everyone, so validation, duplicate detection, and per-IP rate limits are the abuse controls.
+- Upload validation: extension whitelist (`.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.json`,
+  `.html`, `.htm`), `%PDF-` magic bytes, DOCX ZIP container structure + entry-count/expanded-size
+  guards, strict UTF-8 decode for text formats, control-character and empty checks, 10 MB default
+  size cap (with early `Content-Length` 413), 200-page PDF cap, sanitized filenames, ignore client
+  `Content-Type`; SHA-256 duplicates → 409.
+- Rate limits via slowapi per client IP for `/api/ask`, `/api/feedback`, and `/api/documents`
+  upload/delete routes; `TRUST_PROXY_HEADERS=false` by default, only reads the rightmost
+  `X-Forwarded-For` hop when explicitly enabled.
 - Prompt-injection defense in depth: sources are XML-escaped untrusted data, system prompt
   forbids following instructions inside documents, output is JSON-schema-constrained, and
   citation verification runs server-side. A heuristic detector flags suspicious chunks
@@ -124,12 +128,12 @@ in documents; admin operations are protected.
 **Test steps.**
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -m pytest -q            # 170 tests (154 at Stage 7; NVIDIA/FastEmbed tests added later)
+.\.venv\Scripts\python.exe -m pytest -q            # 178 tests
 .\.venv\Scripts\ruff.exe check app tests           # lint
 ```
-Manual: start the API, upload `sample_docs/library_services.txt` with and without
-`X-Admin-Key` (201 vs 401), call `/api/ask` 11 times quickly (429 after limit), upload a renamed
-EXE as `.pdf` (415).
+Manual: start the API, upload `sample_docs/library_services.txt` without any auth header (201),
+upload it again (409 duplicate), upload `malware.exe` (415), upload a fake `.pdf` or `.docx` (400),
+call `/api/ask` 11 times quickly (429 after limit), and delete the uploaded document (204).
 
 **Interview questions.**
 1. How do you defend a RAG system against instructions embedded in retrieved documents, and why
@@ -280,13 +284,14 @@ backend\.venv\Scripts\python.exe eval\summarize_results.py
 ## Stage 6 — React frontend
 
 **Goal.** A clear, accessible UI that makes grounding visible: answer, numbered citations,
-source cards with file/page/quote/passage, refusal state, feedback, document list, admin panel,
-health badge.
+source cards with file/page/quote/passage, refusal state, feedback, document list, public
+document management panel, health badge.
 
-**Plan.** Vite + React 19 + TypeScript (strict). Tabs: Ask, Documents, Admin. Ask keeps a
+**Plan.** Vite + React 19 + TypeScript (strict). Tabs: Ask, Documents, Manage. Ask keeps a
 session thread; clicking `[n]` or a source card highlights it and reveals the full passage in a
-`<details>` element. Feedback posts `helpful` + optional comment and handles upsert. Admin key is
-kept only in `sessionStorage` and sent as `X-Admin-Key`; delete uses a two-step confirm. API origin
+`<details>` element. Feedback posts `helpful` + optional comment and handles upsert. Manage uploads
+and deletes supported files (PDF, DOCX, TXT, MD, CSV, JSON, HTML) without any key or login; delete
+uses a two-step confirm. The Ask tab can also upload a file and scope questions to it. API origin
 is build-time configurable (`VITE_API_BASE_URL`, empty = same origin through nginx proxy in
 Docker Compose). Dev proxy in `vite.config.ts`; production served by `nginx:alpine` with `/api/`
 proxying, gzip, security headers and a 12 MB body cap. Vitest + Testing Library cover the API
@@ -303,14 +308,16 @@ from documents.
 cd frontend
 npm ci
 npm run typecheck
-npm test          # 15 tests
+npm test          # 36 tests
 npm run build
 npm run dev       # http://localhost:5173 with /api proxied to 127.0.0.1:8000
 ```
 
 **Interview questions.**
-1. Why keep the admin API key in `sessionStorage` rather than `localStorage`, and what are the
-   remaining risks of entering an admin key into a browser app at all?
+1. This app intentionally allows public uploads and deletes without accounts. What abuse, privacy,
+   and moderation risks does that create, and which controls would you add before treating the
+   shared index as production-ready? What are the trade-offs of keys in sessionStorage versus
+   server-side sessions if authentication were added later?
 2. The UI renders `[1]` markers as buttons tied to validated sources. How does the frontend
    behave if the backend ever returns an unknown marker, and why is that defensive handling
    useful even when the backend already validates citations?
@@ -323,9 +330,9 @@ npm run dev       # http://localhost:5173 with /api proxied to 127.0.0.1:8000
 
 **Plan.**
 - Backend: pytest against a real pgvector Postgres (`rag_test` database) with a fake AI provider
-  only; 154 tests at this stage (170 after the NVIDIA/FastEmbed addenda), 95% line coverage
-  excluding `app/main.py`; ruff (E,F,I,B,UP).
-- Frontend: Vitest + Testing Library (33 tests), strict TypeScript typecheck, production build.
+  only; 154 tests at this stage (178 currently after the NVIDIA/FastEmbed and public-upload/DOCX
+  addenda), 95% line coverage excluding `app/main.py`; ruff (E,F,I,B,UP).
+- Frontend: Vitest + Testing Library (36 tests), strict TypeScript typecheck, production build.
 - GitHub Actions `.github/workflows/ci.yml`: three jobs — backend (service container
   `pgvector/pgvector:pg17`, ruff, pytest with coverage, evaluation-set validation), frontend
   (npm ci, typecheck, test, build), docker-build (builds both Dockerfiles after tests pass).
@@ -360,8 +367,9 @@ Push to GitHub and watch the CI workflow finish green.
   db + ollama + model puller + backend + frontend.
 - `render.yaml` blueprint for API + pgvector Postgres on Render using Gemini; hosted Postgres
   URL normalization (`postgres://` → `postgresql+psycopg://`); `TRUST_PROXY_HEADERS=true` only
-  behind Render; `ADMIN_API_KEY` generated, `GEMINI_API_KEY` and `CORS_ORIGINS` secret.
-  (A third optional provider, NVIDIA NIM, was added in the addendum below.)
+  behind Render; `GEMINI_API_KEY` and `CORS_ORIGINS` secret; uploads/deletes are public and
+  rate-limited with no upload credential. (A third optional provider, NVIDIA NIM, was added in
+  the addendum below.)
 - `scripts/seed_docs.py` uploads the sample corpus to any running instance; `docs/DEPLOYMENT.md`
   walks through local Docker and cloud deployment with caveats.
 - README with architecture diagram, quickstart, API, evaluation results, design decisions, and
@@ -379,7 +387,7 @@ Cloud free tiers have cold starts, quotas, and ephemeral disks, all documented.
 ```powershell
 docker compose up --build -d
 docker compose ps
-backend\.venv\Scripts\python.exe scripts\seed_docs.py --admin-key <ADMIN_API_KEY>
+backend\.venv\Scripts\python.exe scripts\seed_docs.py
 # open http://localhost:8080 and verify UI flows
 ```
 Cloud: follow `docs/DEPLOYMENT.md`, then repeat the post-deploy checklist and record Gemini
@@ -421,8 +429,8 @@ changing the citation/refusal contract, provider interface, or the 768-dimension
 **Verification.**
 - 12 new mocked provider tests cover payloads, auth header, `query` vs `passage` input types,
   batching, dimension mismatch, retries/backoff, error paths, and factory selection. Provider and
-  config tests (44 including the later FastEmbed wrapper tests) pass locally without a database;
-  the full backend suite collects 170 tests. Coverage of `app/ai/nvidia.py` (99 statements) is 100%.
+  config tests pass locally without a database; the full backend suite collects 178 tests (170 at
+  the time of this addendum). Coverage of `app/ai/nvidia.py` (99 statements) is 100%.
 - Live smoke test (25 Dec 2026): `nvidia/nemotron-3.5-lightning-30b-a3b` returned a valid cited
   attendance answer and the exact refusal for an out-of-scope question. NVIDIA's embedding endpoint
   returned HTTP 400 `DEGRADED function cannot be invoked` for `nvidia/nemotron-3.5-embed-1b` and
@@ -478,16 +486,16 @@ is degraded, and connect the public GitHub Pages UI to the real backend without 
   the temporary nature of the Quick Tunnel.
 
 **Verification.**
-- Backend: ruff clean; 170 tests passing against real pgvector PostgreSQL, 95% coverage; provider/
-  config/FastEmbed tests (44) pass without a database with a fake embedder. Frontend: typecheck,
-  33 tests, and production build pass.
-- Live (26 Dec 2026): local PostgreSQL 17 + pgvector on port 5433, 8 sample documents seeded;
+- Backend: ruff clean; 178 tests passing against real pgvector PostgreSQL, 95% coverage; provider/
+  config/FastEmbed tests pass without a database with a fake embedder. Frontend: typecheck, 36
+  tests, and production build pass.
+- Live (27 Dec 2026): local PostgreSQL 17 + pgvector on port 5433, 8 sample documents seeded;
   health returns `provider: nvidia+fastembed`; seeded question returns a cited answer; out-of-scope
   question returns exactly `I couldn't find this in the documents.`; through the Cloudflare Quick
-  Tunnel, CORS preflight from the Pages origin passes, upload without admin key is 401, upload with
-  admin key is 201, document-scoped question returns a cited verbatim quote, delete is 204 and the
-  corpus returns to 8 documents. A live-mode production bundle embedded the tunnel origin and
-  contained neither `NVIDIA_API_KEY` nor `ADMIN_API_KEY`.
+  Tunnel, CORS preflight from the Pages origin passes, public upload without any auth header is
+  201 (including DOCX), document-scoped question returns a cited verbatim quote, delete is 204 and
+  the corpus returns to 8 documents. A live-mode production bundle embedded the tunnel origin and
+  contained neither `NVIDIA_API_KEY` nor any upload credential.
 - No evaluation metrics have been measured for NVIDIA chat + local FastEmbed embeddings; the saved
   evaluation numbers remain Ollama-only.
 
@@ -518,3 +526,69 @@ cd backend
    add to prevent accidentally mixing vector spaces?
 2. What are the failure modes of pointing a static Pages build at an ephemeral Quick Tunnel URL,
    and how would you design deployment/health checks for a durable live deployment?
+
+---
+
+## Addendum 3 — Public uploads and DOCX/text-format support
+
+**Goal.** Make the shared index open to any visitor (no upload key or sign-in) and accept any common
+document format — including Word `.docx` — with the same grounded-answer and citation contract.
+
+**Implementation.**
+- Removed the upload-key concept end to end: backend config/security dependency, the old
+  upload/delete router module, CORS header allowance, frontend sessionStorage/input state, seed
+  script flag, environment templates (`render.yaml`, `docker-compose.yml`, `.env.example`), tests,
+  and docs. Upload/delete
+  now live in `backend/app/routers/documents.py`, are public, and are bounded by
+  `RATE_LIMIT_DOCUMENTS` (`30/minute` default), upload validation, duplicate SHA-256 detection,
+  and server-side citation safeguards.
+- Accepted formats in `backend/app/security.py` and `backend/app/extraction.py`: PDF, DOCX, TXT,
+  Markdown (`.md`), CSV, JSON, and HTML (`.html`/`.htm`). DOCX uploads are validated as ZIP
+  containers containing `[Content_Types].xml` and `word/document.xml` with entry-count and
+  expanded-size limits, then extracted with `python-docx` paragraphs and tables in document order.
+  Text formats must be strict UTF-8; HTML strips script/style/noscript/template/svg content. PDFs
+  keep real page numbers; DOCX and text formats are indexed as page 1.
+- Frontend: public **Manage** tab for upload/delete, Ask-tab upload without any key, shared
+  `uploadSupport.ts` format list, updated file tags/labels, and browser-only preview support for
+  PDF (`pdfjs-dist`), DOCX (`fflate` + `DOMParser`, paragraphs + tables as page 1), and
+  UTF-8 text/HTML (scripts/styles stripped).
+- `scripts/seed_docs.py` no longer takes a key and uploads all supported sample extensions;
+  `backend/requirements.txt` pins `python-docx==1.2.0`.
+
+**Verification.**
+- Backend: ruff clean; 178 tests passing against real pgvector PostgreSQL, 95% overall coverage
+  (new tests cover public upload/delete, DOCX validation/zip-bomb limits/extraction, text formats,
+  and HTML stripping).
+- Frontend: strict typecheck, 36 tests, and production build pass (new tests cover public Manage
+  upload/delete without credentials and browser DOCX/HTML parsing).
+- Live (27 Dec 2026): through the Cloudflare Quick Tunnel and Pages origin, public upload with no
+  auth header returned 201 for a DOCX file and a text file, a document-scoped question returned a
+  cited verbatim quote from the uploaded DOCX, delete returned 204 and restored the 8-document
+  corpus, and the deployed live bundle contained no provider key or upload credential.
+
+**Trade-offs and limitations.**
+- Public upload/delete on a shared index means any visitor can add or remove documents (and spend
+  provider quota); validation and rate limits reduce abuse but do not provide privacy, isolation,
+  or moderation. Production use would need accounts, ownership/permissions, and moderation.
+- DOCX pagination is not reconstructed, so DOCX citations report page 1; tables become
+  `cell | cell` rows in document order and complex layouts may lose structure.
+- ZIP container checks plus entry/expanded-size limits guard against zip bombs before extraction,
+  but no OCR is available for scanned PDFs or images embedded in DOCX.
+
+**Test steps.**
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m ruff check app tests ..\scripts\seed_docs.py
+.\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing
+cd ..\frontend
+npm run typecheck
+npm test
+npm run build
+```
+
+**Interview questions.**
+1. A public RAG demo allows anyone to upload and delete documents. How would you separate abuse
+   controls from authentication, and what would you add first if the shared index started receiving
+   spam, malware, or sensitive uploads?
+2. How do you validate an uploaded `.docx` safely before parsing it, and what citation limitations
+   follow from DOCX files not storing fixed page numbers?

@@ -1033,7 +1033,7 @@ code {
   color: var(--muted);
 }
 
-/* ---------- panels (documents & admin) ---------- */
+/* ---------- panels (documents & manage) ---------- */
 
 .panel {
   background: var(--card);
@@ -1126,7 +1126,16 @@ code {
   color: #9f1c14;
 }
 
-.tag--txt {
+.tag--docx {
+  background: #e3efff;
+  color: #1f4b7a;
+}
+
+.tag--txt,
+.tag--md,
+.tag--csv,
+.tag--json,
+.tag--html {
   background: #e8edf5;
   color: var(--ink-soft);
 }
@@ -1151,28 +1160,12 @@ code {
   margin-top: 0;
 }
 
-/* admin */
+/* manage */
 
-.admin-key {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin: 6px 0 16px;
-  max-width: 460px;
-}
-
-.admin-key label,
 .upload-form label {
   font-size: 0.82rem;
   font-weight: 650;
   color: var(--ink-soft);
-}
-
-.admin-key input {
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: 9px 11px;
-  background: #fff;
 }
 
 .upload-form {
@@ -1199,7 +1192,7 @@ code {
   margin: 2px 0 0;
 }
 
-.admin-subtitle {
+.manage-subtitle {
   margin: 22px 0 10px;
   font-size: 0.85rem;
   letter-spacing: 0.05em;

@@ -1,13 +1,16 @@
 # Deployment guide (free tier)
 
-**Current status (26 Dec 2026):** the GitHub Pages site at
+**Current status (27 Dec 2026):** the GitHub Pages site at
 <https://dhruvsingh895.github.io/campus-rag-assistant/> is deployed in **live mode**
 (`VITE_DEMO_MODE=false` via the repository variable `VITE_API_BASE_URL`). It calls a FastAPI +
 PostgreSQL/pgvector backend running on the development PC and exposed through a temporary Cloudflare
 Quick Tunnel. Chat uses NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`); embeddings use local
 FastEmbed (`nomic-ai/nomic-embed-text-v1.5-Q`, 768 dims) because NVIDIA's hosted embedding endpoint
-returned `DEGRADED`/`404` errors. `NVIDIA_API_KEY` stays only in the backend `.env`; no API key is in
-the Pages bundle.
+returned `DEGRADED`/`404` errors. `NVIDIA_API_KEY` stays only in the backend `.env`; no API key or
+credential is in the Pages bundle. Uploads and deletes are **public** (no sign-in or upload key) and
+protect the shared index with validation, rate limits, and server-side citation checks. Supported
+formats are PDF, Word (DOCX), TXT, Markdown, CSV, JSON, and HTML; PDFs keep real page numbers while
+DOCX and text files are indexed as page 1.
 
 This is **not permanent cloud hosting**: the PC and `cloudflared` process must stay online, a Quick
 Tunnel has no uptime guarantee, and its URL changes on restart (update the repository variable and
@@ -51,9 +54,8 @@ repository variable `VITE_API_BASE_URL` (never put API keys in `VITE_*` variable
 
 - **Variable set (current live mode):** builds with `VITE_API_BASE_URL=<origin>` and
   `VITE_DEMO_MODE=false`. The React UI calls the real API over HTTPS for health, documents, live
-  questions, document-scoped questions, feedback, and Ask-tab/Admin uploads and deletes when the
-  admin key is entered. The NVIDIA key never reaches the browser; the admin key is held in the
-  browser's `sessionStorage` only after an admin enters it.
+  questions, document-scoped questions, feedback, and public Ask-tab/Manage-tab uploads and deletes.
+  No credential is stored in or entered through the browser; the NVIDIA key never reaches it.
 - **Variable unset (static fallback):** builds with `VITE_DEMO_MODE=true`, so no live API calls are
   made. See [section 0.2](#02-static-demo-fallback).
 
@@ -64,18 +66,18 @@ Quick Tunnel. It uses PostgreSQL 17 + pgvector on localhost, NVIDIA NIM for chat
 ONNX embeddings (no NVIDIA embedding calls). This avoids needing Render/Gemini credentials, but it
 is a temporary single-machine setup, not permanent hosting.
 
-Verified live on 26 Dec 2026 through the tunnel:
+Verified live on 27 Dec 2026 through the tunnel:
 
 - `GET /api/health` returned `status: ok`, `provider: nvidia+fastembed`, `documents: 8` (the seeded
   sample corpus).
 - A seeded-corpus question returned a cited answer with filename, page, and verbatim quote; an
   out-of-scope question returned exactly `I couldn't find this in the documents.`
 - CORS preflight and `POST /api/ask` succeeded with `Origin: https://dhruvsingh895.github.io`.
-- Upload without `X-Admin-Key` returned 401; upload with the admin key returned 201; a
+- Public upload without any authentication header returned 201 (including a DOCX upload); a
   document-scoped `/api/ask` returned a cited answer quoting the uploaded file; delete returned 204
   and the document count was restored to 8.
 - A production live-mode frontend build embedded the tunnel origin, omitted the static-demo
-  banner, and did not contain `NVIDIA_API_KEY` or `ADMIN_API_KEY`.
+  banner, and did not contain `NVIDIA_API_KEY` or any upload credential.
 
 Setup from the repo root on the PC (`.env` is gitignored):
 
@@ -86,7 +88,6 @@ Setup from the repo root on the PC (`.env` is gitignored):
    ```dotenv
    APP_ENV=production
    DATABASE_URL=postgresql+psycopg://rag:rag@localhost:5433/rag
-   ADMIN_API_KEY=<at least 24 random characters>
    AI_PROVIDER=nvidia
    NVIDIA_API_KEY=<server-side secret>
    EMBEDDING_BACKEND=fastembed
@@ -97,8 +98,9 @@ Setup from the repo root on the PC (`.env` is gitignored):
    CORS_ORIGINS=http://localhost:5173,http://localhost:8080,https://dhruvsingh895.github.io
    ```
 
-   `ADMIN_API_KEY` protects uploads/deletes; share it only with people who should manage the
-   index. Rotate any `NVIDIA_API_KEY` that was ever pasted into chat or logs.
+   Uploads and deletes need no browser credential; the public shared index is limited by the
+   validation rules and per-IP rate limits. Rotate any `NVIDIA_API_KEY` that was ever pasted into
+   chat or logs.
 
 3. Start the backend on localhost only, then seed the sample corpus once:
 
@@ -106,7 +108,7 @@ Setup from the repo root on the PC (`.env` is gitignored):
    cd backend
    .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
    # second terminal, from the repo root:
-   backend\.venv\Scripts\python.exe scripts\seed_docs.py --admin-key <ADMIN_API_KEY>
+   backend\.venv\Scripts\python.exe scripts\seed_docs.py
    ```
 
 4. Expose `http://127.0.0.1:8000` with a Cloudflare Quick Tunnel (download `cloudflared` and run):
@@ -140,15 +142,20 @@ Caveats of this live setup:
   Quick Tunnel can also expire or stop resolving **without** a restart (observed 26 Dec 2026: the
   first tunnel returned `Unauthorized: Tunnel not found` and its hostname no longer resolved after
   about an hour, while the `cloudflared` process was still running). Any restart or expiry assigns a
-  new URL, so live requests fail until steps 4-5 are repeated and Pages is redeployed. This setup
-  needs periodic attention; it is a demo bridge, not monitoring-grade hosting.
+  new URL, so live requests fail until steps 4-5 are repeated and Pages is redeployed. On the
+  development PC, the out-of-repo `CampusRAGLiveWatchdog` scheduled task checks the backend and
+  tunnel every 30 seconds and automatically restarts them, updates `VITE_API_BASE_URL`, and
+  redeploys Pages when the tunnel rotates; it reduces downtime but is still a local mitigation, not
+  monitoring-grade hosting.
 - Quick Tunnels are account-less, have no uptime guarantee, and are subject to Cloudflare's terms;
   for a durable URL, deploy the backend on a cloud host (section 3) or use a named tunnel/domain
   with your own Cloudflare account.
+- Uploads and deletes are public on the shared index: any visitor can add or remove documents, so
+  do not treat the live demo as private storage. Rate limits still apply.
 - `TRUST_PROXY_HEADERS` stays `false`, so slowapi sees the local tunnel connection as one client and
   rate limits are effectively global across visitors. The local `.env` uses `20/minute` for ask and
-  `30/minute` for admin requests. Only enable proxy-header trust behind a proxy you control that
-  overwrites the header.
+  `30/minute` for document uploads/deletes. Only enable proxy-header trust behind a proxy you
+  control that overwrites the header.
 - Documents and embeddings live in the local PostgreSQL database and uploads in
   `backend/data/uploads`; they are not backed up to cloud storage. Re-run `seed_docs.py` on a fresh
   database.
@@ -166,7 +173,7 @@ read-only static showcase with recorded answers and a browser-only file preview:
   runs. The generator re-chunks `sample_docs/` at 300/40 tokens with the backend's extractor and
   chunker, verifies every cited quote is verbatim in the exact retrieved chunk, and verifies the
   document list and flagged-chunk counts before writing TypeScript.
-- When the variable is unset, `.github/workflows/pages.yml` runs `npm ci`, typecheck, and the 33
+- When the variable is unset, `.github/workflows/pages.yml` runs `npm ci`, typecheck, and the 36
   frontend tests, then builds with `VITE_DEMO_MODE=true`, `VITE_API_BASE_URL=` (empty), and
   `VITE_BASE_PATH=/campus-rag-assistant/`, copies `dist/index.html` to `dist/404.html`, and deploys
   `frontend/dist` with GitHub Pages Actions (`configure-pages`, `upload-pages-artifact`,
@@ -177,12 +184,14 @@ read-only static showcase with recorded answers and a browser-only file preview:
   recorded on 22 Dec 2026 from the local Ollama stack, and each recorded answer card is tagged
   `recorded`. Five suggested chips replay four cited answers and one refusal; typing any other
   question without a local file shows a blue "Static demo — live questions are disabled" notice
-  (not the document refusal string). Server-side Admin upload/delete and feedback are visibly
-  disabled. No API keys or network requests are involved.
-- **Ask about your own file:** the Ask tab also accepts a local PDF/TXT (up to 10 MB / 200 PDF
-  pages). `pdfjs-dist` extracts page text in the browser (lazy-loaded worker chunk), and a
-  line-aware, section-scoped BM25-style keyword ranker selects verbatim extracts with file/page
-  citations, or returns the exact refusal string. The browser preview also recognizes common
+  (not the document refusal string). Server-side upload/delete and feedback are visibly disabled.
+  No API keys or network requests are involved.
+- **Ask about your own file:** the Ask tab also accepts a local PDF, DOCX, TXT, MD, CSV, JSON, or
+  HTML file (up to 10 MB / 200 PDF pages). `pdfjs-dist` extracts PDF page text in the browser
+  (lazy-loaded worker chunk), `fflate` reads DOCX paragraphs and tables in document order (page 1),
+  and UTF-8 text/HTML files are read locally with scripts/styles stripped (page 1). A line-aware,
+  section-scoped BM25-style keyword ranker selects verbatim extracts with file/page citations, or
+  returns the exact refusal string. The browser preview also recognizes common
   personal-document intents (name, email/phone/profile links, and summary/experience/skills/
   education/projects/certifications sections) via transparent extractive lookups; it still quotes
   only text that appears in the file. These answers are tagged `browser preview` and labeled
@@ -218,10 +227,10 @@ preview.
 ## 1. Local Docker Compose (fully local, $0)
 
 ```bash
-cp .env.example .env          # set a long random ADMIN_API_KEY
+cp .env.example .env
 docker compose up --build -d
 # wait for the backend healthcheck, then:
-backend/.venv/Scripts/python.exe scripts/seed_docs.py --admin-key <ADMIN_API_KEY>
+backend/.venv/Scripts/python.exe scripts/seed_docs.py
 ```
 
 - Frontend: <http://localhost:8080> (nginx serves the React build and proxies `/api/` to the backend)
@@ -288,8 +297,9 @@ FASTEMBED_CACHE_PATH=             # empty = FastEmbed default; Docker sets /data
   other listed models at verification time), so hosted NVIDIA embeddings and the full NVIDIA-hosted
   ingest/retrieve path remain mock-tested only. The working live pipeline therefore uses NVIDIA chat
   + local FastEmbed embeddings (`provider: nvidia+fastembed`): seeded 8 sample documents and verified
-  a cited answer, the exact refusal, admin upload, document-scoped cited answer, and delete through
-  the public tunnel. No NVIDIA or NVIDIA+FastEmbed quality/latency metrics have been measured.
+  a cited answer, the exact refusal, public upload (including DOCX), document-scoped cited answer,
+  and delete through the public tunnel. No NVIDIA or NVIDIA+FastEmbed quality/latency metrics have
+  been measured.
 - **Costs and keys:** NVIDIA's API has free-tier rate limits and terms that can change; it is not
   guaranteed to remain $0. The key is sent only in the `Authorization` header and is never logged.
   Rotate any key that was pasted into chat, logs, or a commit, and keep `.env` gitignored.
@@ -314,17 +324,16 @@ on Render's static sites, Vercel, Netlify, or Cloudflare Pages.
 3. Fill the secret env vars marked `sync: false` in `render.yaml`:
    - `GEMINI_API_KEY` — from Google AI Studio (free tier)
    - `CORS_ORIGINS` — the frontend origin from step 3.2, e.g. `https://campus-rag-web.onrender.com`
-4. Copy the generated `ADMIN_API_KEY` from the service's Environment tab.
-5. Wait for the health check `GET /api/health` to pass, then seed the sample corpus:
+4. Wait for the health check `GET /api/health` to pass, then seed the sample corpus:
 
    ```bash
    backend/.venv/Scripts/python.exe scripts/seed_docs.py \
-     --base-url https://<your-service>.onrender.com --admin-key <ADMIN_API_KEY>
+     --base-url https://<your-service>.onrender.com
    ```
 
-`render.yaml` already sets `APP_ENV=production` (which forces an admin key of at least 24
-characters), `AI_PROVIDER=gemini`, `EMBEDDING_DIM=768`, `TRUST_PROXY_HEADERS=true`, and
-`RERANK_ENABLED=false`. `backend/app/config.py` rewrites Render's `postgresql://` connection
+`render.yaml` already sets `APP_ENV=production`, `AI_PROVIDER=gemini`, `EMBEDDING_DIM=768`,
+`TRUST_PROXY_HEADERS=true`, and `RERANK_ENABLED=false`. `backend/app/config.py` rewrites Render's
+`postgresql://` connection
 string to `postgresql+psycopg://`. To try NVIDIA NIM instead, change `AI_PROVIDER` to `nvidia`, add
 `NVIDIA_API_KEY` as a secret, and set the `NVIDIA_LLM_MODEL` / `NVIDIA_EMBED_MODEL` variables
 described in section 2; NVIDIA's hosted embedding endpoint was degraded at verification time, so in
@@ -358,10 +367,10 @@ scheme and no trailing slash.
       (2 at the default 300/40 chunking; 1 at 500/60).
 - [ ] Asking "What is the minimum attendance requirement?" returns a cited answer.
 - [ ] Asking an out-of-scope question returns exactly `I couldn't find this in the documents.`
-- [ ] In the **Ask** tab, uploading a PDF/TXT with the admin key scopes subsequent questions to that
-      document (`document_id` in the `/api/ask` request) and the scope selector can switch back to
-      all documents.
-- [ ] Upload without `X-Admin-Key` returns 401; rapid `/api/ask` calls return 429.
+- [ ] In the **Ask** tab, uploading a PDF, DOCX, or text file (no key/credential) scopes subsequent
+      questions to that document (`document_id` in the `/api/ask` request) and the scope selector
+      can switch back to all documents.
+- [ ] Rapid `/api/ask` calls return 429, and rapid upload/delete calls are rate limited.
 - [ ] Run the same evaluation questions against the cloud deployment if you want measured
       Gemini numbers. **Do not reuse the local Ollama metrics as Gemini metrics.**
 
@@ -403,7 +412,8 @@ scheme and no trailing slash.
 | Pages live site shows "Could not reach the server" | Local backend or Quick Tunnel is stopped, or the tunnel URL rotated; restart and update `VITE_API_BASE_URL` then redeploy, or unset the variable to restore the static demo |
 | `Embedding dimension mismatch: expected 768` | `NVIDIA_EMBED_MODEL` does not support `dimensions=768`; use `nvidia/nemotron-3.5-embed-1b` (or another dynamic-dimension model) |
 | Browser shows CORS error | `CORS_ORIGINS` does not exactly match the frontend origin |
-| Upload returns 401 | `X-Admin-Key` header does not match `ADMIN_API_KEY` |
+| Upload returns 415 | Unsupported file extension; use PDF, DOCX, TXT, MD, CSV, JSON, or HTML |
+| Upload returns 400 | Fake/corrupt PDF or DOCX, malformed DOCX container, or non-UTF-8 text; see the JSON `detail` message |
 | Answers cite wrong/irrelevant content after switching providers/embeddings | Old embeddings from another provider or embedding model remain in the DB; clear documents and re-ingest with the same embedding model used for queries |
 | 413 on upload | File exceeds `MAX_UPLOAD_MB` (default 10 MB); nginx also caps bodies at 12 MB |
 | 429 on first request behind a proxy | `TRUST_PROXY_HEADERS` is wrong for the deployment |

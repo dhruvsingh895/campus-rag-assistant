@@ -18,7 +18,7 @@ export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/
 export const DEMO_MODE = (import.meta.env.VITE_DEMO_MODE ?? '').toLowerCase() === 'true';
 
 export const DEMO_LIVE_DISABLED_MESSAGE =
-  'This GitHub Pages showcase has no backend or LLM. Only the recorded sample questions can be answered here, or upload a PDF/TXT above for a browser-only extractive preview. Run the full stack locally for live questions.';
+  'This GitHub Pages showcase has no backend or LLM. Only the recorded sample questions can be answered here, or upload a PDF, DOCX, or text file above for a browser-only extractive preview. Run the full stack locally for live questions.';
 
 export class ApiError extends Error {
   status: number;
@@ -39,7 +39,7 @@ export class DemoModeError extends Error {
 }
 
 function fallbackMessage(status: number): string {
-  if (status === 401 || status === 403) return 'The admin key is missing or incorrect.';
+  if (status === 401 || status === 403) return 'You are not allowed to perform this action.';
   if (status === 404) return 'The requested item was not found.';
   if (status === 413) return 'The file is too large for the server to accept.';
   if (status === 429) return 'Too many requests. Please wait a moment and try again.';
@@ -134,7 +134,7 @@ export function submitFeedback(payload: FeedbackPayload): Promise<FeedbackRespon
   });
 }
 
-export function uploadDocument(file: File, adminKey: string): Promise<DocumentItem> {
+export function uploadDocument(file: File): Promise<DocumentItem> {
   if (DEMO_MODE) {
     return Promise.reject(new DemoModeError('Uploads are disabled in the static demo.'));
   }
@@ -142,17 +142,15 @@ export function uploadDocument(file: File, adminKey: string): Promise<DocumentIt
   form.append('file', file);
   return apiRequest<DocumentItem>('/api/documents', {
     method: 'POST',
-    headers: { 'X-Admin-Key': adminKey },
     body: form,
   });
 }
 
-export function deleteDocument(documentId: string, adminKey: string): Promise<void> {
+export function deleteDocument(documentId: string): Promise<void> {
   if (DEMO_MODE) {
     return Promise.reject(new DemoModeError('Deletions are disabled in the static demo.'));
   }
   return apiRequest<void>(`/api/documents/${encodeURIComponent(documentId)}`, {
     method: 'DELETE',
-    headers: { 'X-Admin-Key': adminKey },
   });
 }

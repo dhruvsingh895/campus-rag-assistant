@@ -14,7 +14,7 @@ from app.models import Feedback, QueryLog
 from app.prompts import REFUSAL_TEXT
 from app.reranker import Reranker
 from app.security import detect_prompt_injection
-from tests.conftest import ADMIN_HEADERS, make_pdf_bytes
+from tests.conftest import make_pdf_bytes
 
 PAGE_ONE = (
     "Attendance Policy. Students must attend at least 80% of scheduled classes. "
@@ -35,7 +35,6 @@ EXAM_QUOTE = "Final examinations are closed-book unless the course syllabus stat
 def _upload(client, filename: str, content: bytes):
     return client.post(
         "/api/documents",
-        headers=ADMIN_HEADERS,
         files={"file": (filename, content, "application/octet-stream")},
     )
 

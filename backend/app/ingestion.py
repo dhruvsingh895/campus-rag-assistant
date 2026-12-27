@@ -42,7 +42,7 @@ def ingest_document(
     filename: str,
     data: bytes,
 ) -> Document:
-    """Synchronously ingest one PDF/TXT upload. The caller must already be authenticated as admin."""
+    """Synchronously ingest one uploaded document (PDF, DOCX, or UTF-8 text format)."""
     started = time.perf_counter()
     safe_name, content_type, extension, drafts = validate_and_extract(filename, data, settings)
 

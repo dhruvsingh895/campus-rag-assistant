@@ -34,8 +34,8 @@ const EXISTING_DOC = {
 
 const UPLOADED_DOC = {
   id: '77777777-7777-7777-7777-777777777777',
-  filename: 'syllabus.pdf',
-  content_type: 'application/pdf',
+  filename: 'syllabus.docx',
+  content_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   size_bytes: 2048,
   page_count: 2,
   chunk_count: 3,
@@ -55,7 +55,7 @@ const ASK_RESPONSE = {
       index: 1,
       chunk_id: 42,
       document_id: UPLOADED_DOC.id,
-      filename: 'syllabus.pdf',
+      filename: 'syllabus.docx',
       page: 2,
       passage: 'The final project is due on 15 May. Late submissions lose 10% per day.',
       quote: 'The final project is due on 15 May.',
@@ -77,7 +77,7 @@ describe('live Ask-tab upload and document scoping', () => {
     window.sessionStorage.clear();
   });
 
-  it('uploads a file with the admin key, scopes questions to it, and refreshes the document list', async () => {
+  it('uploads a DOCX without a key, scopes questions to it, and refreshes the document list', async () => {
     let uploaded = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -102,21 +102,21 @@ describe('live Ask-tab upload and document scoping', () => {
     render(<App />);
     await waitFor(() => expect(screen.getByText('API online')).toBeTruthy());
 
-    const file = new File(['%PDF-1.4 fake'], 'syllabus.pdf', { type: 'application/pdf' });
-    fireEvent.change(screen.getByLabelText('Upload a PDF or TXT to ask about'), {
-      target: { files: [file] },
+    const file = new File(['PK\x03\x04 fake'], 'syllabus.docx', {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     });
-    fireEvent.change(screen.getByLabelText('Admin key for uploads'), {
-      target: { value: 'secret-admin-key' },
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Upload a file to ask about'), {
+      target: { files: [file] },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Upload & ask about it' }));
 
     expect(
-      await screen.findByText(/Uploaded "syllabus\.pdf" \(2 pages, 3 chunks, 1 flagged passage\(s\)\)/),
+      await screen.findByText(/Uploaded "syllabus\.docx" \(2 pages, 3 chunks, 1 flagged passage\(s\)\)/),
     ).toBeTruthy();
     const scope = screen.getByLabelText('Document scope') as HTMLSelectElement;
     expect(scope.value).toBe(UPLOADED_DOC.id);
-    expect(document.querySelector('.scope-pill')?.textContent).toContain('syllabus.pdf');
+    expect(document.querySelector('.scope-pill')?.textContent).toContain('syllabus.docx');
     expect(screen.getByRole('tab', { name: /Documents/ }).textContent).toContain('2');
 
     const uploadCall = fetchMock.mock.calls.find(
@@ -124,10 +124,9 @@ describe('live Ask-tab upload and document scoping', () => {
     );
     expect(uploadCall).toBeTruthy();
     const [, uploadInit] = uploadCall as [string, RequestInit];
-    expect(uploadInit.headers).toEqual({ 'X-Admin-Key': 'secret-admin-key' });
+    expect(uploadInit.headers).toBeUndefined();
     expect(uploadInit.body).toBeInstanceOf(FormData);
-    expect(((uploadInit.body as FormData).get('file') as File).name).toBe('syllabus.pdf');
-    expect(window.sessionStorage.getItem('campus-rag-admin-key')).toBe('secret-admin-key');
+    expect(((uploadInit.body as FormData).get('file') as File).name).toBe('syllabus.docx');
 
     fireEvent.change(screen.getByLabelText('Your question'), {
       target: { value: 'When is the final project due?' },
@@ -139,7 +138,7 @@ describe('live Ask-tab upload and document scoping', () => {
         'The final project is due on 15 May [1].',
       ),
     );
-    expect(screen.getByRole('article', { name: 'Source 1: syllabus.pdf, page 2' })).toBeTruthy();
+    expect(screen.getByRole('article', { name: 'Source 1: syllabus.docx, page 2' })).toBeTruthy();
 
     const askCall = fetchMock.mock.calls.find(
       ([url, init]) => String(url) === '/api/ask' && init?.method === 'POST',
@@ -170,7 +169,7 @@ describe('live Ask-tab upload and document scoping', () => {
     });
   });
 
-  it('requires a file and admin key before uploading', async () => {
+  it('rejects unsupported files before uploading and needs no key input', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/health') return jsonResponse(HEALTH);
@@ -181,25 +180,51 @@ describe('live Ask-tab upload and document scoping', () => {
 
     render(<App />);
     await waitFor(() => expect(screen.getByText('API online')).toBeTruthy());
+    expect(document.querySelector('input[type="password"]')).toBeNull();
 
-    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
-    fireEvent.change(screen.getByLabelText('Upload a PDF or TXT to ask about'), {
-      target: { files: [file] },
+    fireEvent.change(screen.getByLabelText('Upload a file to ask about'), {
+      target: { files: [new File(['MZ'], 'payload.exe')] },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Upload & ask about it' }));
-    expect(await screen.findByText('Enter the admin key before uploading.')).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText('Admin key for uploads'), {
-      target: { value: 'secret-admin-key' },
-    });
-    fireEvent.change(screen.getByLabelText('Upload a PDF or TXT to ask about'), {
-      target: { files: [new File(['x'], 'notes.docx')] },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Upload & ask about it' }));
-    expect(await screen.findByText('Only .pdf and .txt files are accepted.')).toBeTruthy();
+    expect(
+      await screen.findByText('Only PDF, DOCX, TXT, MD, CSV, JSON, or HTML files are accepted.'),
+    ).toBeTruthy();
 
     expect(
       fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/documents' && init?.method === 'POST'),
     ).toHaveLength(0);
+  });
+
+  it('lets anyone upload and delete from the Manage tab without a key', async () => {
+    let deleted = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/api/health') return jsonResponse(HEALTH);
+      if (url === '/api/documents' && method === 'GET') {
+        return jsonResponse(deleted ? [] : [EXISTING_DOC]);
+      }
+      if (url === `/api/documents/${EXISTING_DOC.id}` && method === 'DELETE') {
+        deleted = true;
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText('API online')).toBeTruthy());
+    fireEvent.click(screen.getByRole('tab', { name: 'Manage' }));
+    expect(screen.getByRole('heading', { name: 'Manage documents' })).toBeTruthy();
+    expect(screen.queryByLabelText(/key/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    expect(await screen.findByText('Deleted "existing_policy.pdf".')).toBeTruthy();
+    expect(screen.getByText('No documents yet.')).toBeTruthy();
+    const deleteCall = fetchMock.mock.calls.find(
+      ([url, init]) => String(url) === `/api/documents/${EXISTING_DOC.id}` && init?.method === 'DELETE',
+    ) as [string, RequestInit];
+    expect(deleteCall[1].headers).toBeUndefined();
   });
 });

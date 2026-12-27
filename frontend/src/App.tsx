@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DEMO_MODE, getHealth, listDocuments } from './api';
-import { AdminView } from './components/AdminView';
 import { AskView } from './components/AskView';
 import { DocumentsView } from './components/DocumentsView';
 import { HealthBadge } from './components/HealthBadge';
+import { ManageView } from './components/ManageView';
 import type { DocumentItem, Health } from './types';
 
-type Tab = 'ask' | 'documents' | 'admin';
+type Tab = 'ask' | 'documents' | 'manage';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('ask');
@@ -89,11 +89,11 @@ export default function App() {
             <button
               type="button"
               role="tab"
-              aria-selected={tab === 'admin'}
-              className={`tab${tab === 'admin' ? ' tab--active' : ''}`}
-              onClick={() => setTab('admin')}
+              aria-selected={tab === 'manage'}
+              className={`tab${tab === 'manage' ? ' tab--active' : ''}`}
+              onClick={() => setTab('manage')}
             >
-              Admin
+              Manage
             </button>
           </div>
         </nav>
@@ -106,9 +106,9 @@ export default function App() {
             <span>
               No backend or LLM runs on this page. The recorded samples replay real responses recorded
               on 22 Dec 2026 from the local Ollama stack (<code>qwen3:4b</code> +{' '}
-              <code>nomic-embed-text</code>). You can also upload a PDF/TXT to search privately in
-              your browser with a transparent extractive preview. Server-side uploads, deletes, and
-              feedback are disabled.
+              <code>nomic-embed-text</code>). You can also upload a PDF, DOCX, or text file to search
+              privately in your browser with a transparent extractive preview. Server-side uploads,
+              deletes, and feedback are disabled.
             </span>
           </div>
         </div>
@@ -126,7 +126,7 @@ export default function App() {
             onRefresh={() => void refreshAll()}
           />
         )}
-        {tab === 'admin' && <AdminView documents={documents} onChanged={refreshAll} />}
+        {tab === 'manage' && <ManageView documents={documents} onChanged={refreshAll} />}
       </main>
 
       <footer className="footer">

@@ -1,4 +1,4 @@
-"""Stage 1 API tests: admin auth, uploads, validation, listing, deletion and health."""
+"""API tests: public uploads, validation, listing, deletion and health."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from app.db import SessionLocal
 from app.models import Chunk, Document, QueryLog
 from app.rate_limit import limiter
-from tests.conftest import ADMIN_HEADERS, ATTENDANCE_TEXT, make_pdf_bytes
+from tests.conftest import ATTENDANCE_TEXT, make_docx_bytes, make_pdf_bytes
 
 
 def _upload(
@@ -19,11 +19,9 @@ def _upload(
     filename: str,
     content: bytes,
     content_type: str = "application/octet-stream",
-    headers=None,
 ):
     return client.post(
         "/api/documents",
-        headers=headers if headers is not None else ADMIN_HEADERS,
         files={"file": (filename, content, content_type)},
     )
 
@@ -44,20 +42,13 @@ def test_document_list_is_public_and_initially_empty(client) -> None:
     assert response.json() == []
 
 
-def test_upload_requires_admin_key(client) -> None:
-    response = _upload(client, "rules.txt", b"Students must attend 80% of classes.", headers={})
-    assert response.status_code == 401
-
-    wrong = _upload(
-        client,
-        "rules.txt",
-        b"Students must attend 80% of classes.",
-        headers={"X-Admin-Key": "nope"},
-    )
-    assert wrong.status_code == 401
+def test_upload_is_public_without_auth_header(client) -> None:
+    response = _upload(client, "rules.txt", b"Students must attend 80% of classes.")
+    assert response.status_code == 201, response.text
+    assert client.get("/api/documents").json()[0]["filename"] == "rules.txt"
 
 
-def test_admin_upload_txt_creates_document_and_chunks(client) -> None:
+def test_upload_txt_creates_document_and_chunks(client) -> None:
     response = _upload(
         client, "../../policy notes.txt", ATTENDANCE_TEXT.encode(), content_type="text/html"
     )
@@ -85,7 +76,7 @@ def test_admin_upload_txt_creates_document_and_chunks(client) -> None:
         assert stored.exists()
 
 
-def test_admin_upload_pdf_preserves_pages(client) -> None:
+def test_upload_pdf_preserves_pages(client) -> None:
     page_one = (
         "Students must attend at least 80% of scheduled classes. " + "Extra page one detail. " * 40
     )
@@ -110,6 +101,72 @@ def test_admin_upload_pdf_preserves_pages(client) -> None:
         assert pages == [1, 2]
 
 
+def test_upload_docx_extracts_paragraphs_and_tables(client) -> None:
+    docx_bytes = make_docx_bytes(
+        [
+            "Northbridge University Attendance Policy",
+            "Students must attend at least 80% of scheduled classes in every course.",
+        ],
+        table_rows=[
+            ["Grade", "Minimum score"],
+            ["A", "90%"],
+            ["B", "80%"],
+        ],
+    )
+    response = _upload(
+        client, "attendance_rules.docx", docx_bytes, content_type="application/octet-stream"
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["filename"] == "attendance_rules.docx"
+    assert (
+        body["content_type"]
+        == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    assert body["page_count"] == 1
+    assert body["chunk_count"] >= 1
+
+    with SessionLocal() as db:
+        document_uuid = UUID(body["id"])
+        chunks = db.scalars(select(Chunk).where(Chunk.document_id == document_uuid)).all()
+        joined = "\n".join(chunk.content for chunk in chunks)
+        assert "attend at least 80%" in joined
+        assert "Grade | Minimum score" in joined
+        assert "A | 90%" in joined
+
+
+def test_upload_text_formats_are_extracted(client) -> None:
+    html = (
+        "<html><head><title>Hidden</title><style>.x{color:red}</style></head>"
+        "<body><h1>Library Hours</h1><p>The library is open from 08:00 to 22:00 on weekdays."
+        "</p><script>alert('x')</script></body></html>"
+    )
+    response = _upload(client, "library.html", html.encode(), content_type="text/plain")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["content_type"] == "text/html"
+    with SessionLocal() as db:
+        chunks = db.scalars(select(Chunk).where(Chunk.document_id == UUID(body["id"]))).all()
+        joined = "\n".join(chunk.content for chunk in chunks)
+        assert "08:00 to 22:00" in joined
+        assert "alert" not in joined
+        assert "color:red" not in joined
+
+    markdown = _upload(
+        client, "notes.md", b"# Rules\n\nFinal examinations are closed-book unless stated otherwise."
+    )
+    assert markdown.status_code == 201
+    assert markdown.json()["content_type"] == "text/markdown"
+
+    csv_file = _upload(client, "fees.csv", b"item,amount\nTuition,1200\n")
+    assert csv_file.status_code == 201
+    assert csv_file.json()["content_type"] == "text/csv"
+
+    json_file = _upload(client, "policy.json", b'{"attendance": "80% of scheduled classes"}')
+    assert json_file.status_code == 201
+    assert json_file.json()["content_type"] == "application/json"
+
+
 def test_duplicate_upload_returns_409(client) -> None:
     first = _upload(client, "rules.txt", ATTENDANCE_TEXT.encode())
     assert first.status_code == 201
@@ -119,12 +176,15 @@ def test_duplicate_upload_returns_409(client) -> None:
     assert len(client.get("/api/documents").json()) == 1
 
 
-def test_upload_rejects_wrong_type_and_fake_pdf(client) -> None:
+def test_upload_rejects_wrong_type_and_fake_files(client) -> None:
     wrong_type = _upload(client, "malware.exe", b"MZ binary")
     assert wrong_type.status_code == 415
 
     fake_pdf = _upload(client, "fake.pdf", b"not a real pdf")
     assert fake_pdf.status_code == 400
+
+    fake_docx = _upload(client, "fake.docx", b"not a real docx")
+    assert fake_docx.status_code == 400
 
     bad_text = _upload(client, "bad.txt", b"\xff\xfe\x00binary")
     assert bad_text.status_code == 400
@@ -164,7 +224,7 @@ def test_upload_flags_injection_passages(client) -> None:
         assert "Ignore all previous instructions" in flagged[0].content
 
 
-def test_delete_requires_admin_and_removes_document_and_file(client) -> None:
+def test_delete_is_public_and_removes_document_and_file(client) -> None:
     created = _upload(client, "rules.txt", ATTENDANCE_TEXT.encode()).json()
     doc_id = created["id"]
     with SessionLocal() as db:
@@ -172,10 +232,7 @@ def test_delete_requires_admin_and_removes_document_and_file(client) -> None:
         stored = Path(os.environ["UPLOAD_DIR"]) / doc.storage_path
     assert stored.exists()
 
-    assert client.delete(f"/api/documents/{doc_id}").status_code == 401
-    assert client.delete(f"/api/documents/{doc_id}", headers={"X-Admin-Key": "wrong"}).status_code == 401
-
-    deleted = client.delete(f"/api/documents/{doc_id}", headers=ADMIN_HEADERS)
+    deleted = client.delete(f"/api/documents/{doc_id}")
     assert deleted.status_code == 204
     assert client.get("/api/documents").json() == []
     assert not stored.exists()
@@ -183,14 +240,27 @@ def test_delete_requires_admin_and_removes_document_and_file(client) -> None:
         assert db.scalar(select(func.count()).select_from(Chunk)) == 0
         assert db.scalar(select(func.count()).select_from(Document)) == 0
 
-    assert client.delete(f"/api/documents/{doc_id}", headers=ADMIN_HEADERS).status_code == 404
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 404
 
 
 def test_delete_unknown_document_returns_404(client) -> None:
-    response = client.delete(
-        "/api/documents/00000000-0000-0000-0000-000000000000", headers=ADMIN_HEADERS
-    )
+    response = client.delete("/api/documents/00000000-0000-0000-0000-000000000000")
     assert response.status_code == 404
+
+
+def test_document_routes_rate_limit_returns_429_once_exceeded(client) -> None:
+    limiter.reset()
+    limiter.enabled = True
+    try:
+        statuses = [
+            client.delete("/api/documents/00000000-0000-0000-0000-000000000000").status_code
+            for _ in range(31)
+        ]
+        assert statuses[:30] == [404] * 30
+        assert statuses[30] == 429
+    finally:
+        limiter.enabled = False
+        limiter.reset()
 
 
 def test_ask_rate_limit_returns_429_once_exceeded(client) -> None:

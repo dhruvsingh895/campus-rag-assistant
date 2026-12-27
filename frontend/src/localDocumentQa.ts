@@ -1,14 +1,15 @@
 import type { AskResponse, SourceItem } from './types';
+import { SUPPORTED_TYPES_LABEL, isSupportedUploadName } from './uploadSupport';
 
 /**
  * Browser-only fallback QA for the static GitHub Pages demo.
  *
- * No network requests and no LLM: the uploaded PDF/TXT is parsed in the browser into
- * line-aware, section-scoped passages, searched with a small BM25-style keyword ranker, and
- * answered with verbatim quoted sentences plus a page citation. A few transparent extractive
- * shortcuts (resume-style name/contact lookups and section routing) improve common questions
- * without inventing words. The UI labels these answers as an extractive "browser preview" so
- * they can never be confused with the real backend RAG pipeline.
+ * No network requests and no LLM: the uploaded PDF, DOCX, or UTF-8 text file is parsed in the
+ * browser into line-aware, section-scoped passages, searched with a small BM25-style keyword
+ * ranker, and answered with verbatim quoted sentences plus a page citation. A few transparent
+ * extractive shortcuts (resume-style name/contact lookups and section routing) improve common
+ * questions without inventing words. The UI labels these answers as an extractive "browser
+ * preview" so they can never be confused with the real backend RAG pipeline.
  */
 
 export const LOCAL_REFUSAL = "I couldn't find this in the documents.";
@@ -228,7 +229,8 @@ function isBulletLine(line: string): boolean {
 }
 
 function isLabelLine(line: string): boolean {
-  return /^[A-Z][A-Za-z0-9 &/+().#'’-]{1,52}:\s*\S/.test(line.trim());
+  // Require whitespace after the colon so clock times such as "08:00" are not treated as labels.
+  return /^[A-Z][A-Za-z0-9 &/+().#'’-]{1,52}:\s+\S/.test(line.trim());
 }
 
 function isContactishLine(line: string): boolean {
@@ -1344,10 +1346,175 @@ async function extractPdfPages(data: ArrayBuffer): Promise<LocalPage[]> {
   }
 }
 
-/** Validate, extract text, and chunk a PDF/TXT entirely in the browser. */
+function docxParagraphText(paragraph: Element): string {
+  let text = '';
+  const visit = (element: Element) => {
+    for (const child of Array.from(element.children)) {
+      const name = child.localName;
+      if (name === 't') {
+        text += child.textContent ?? '';
+      } else if (name === 'tab') {
+        text += ' ';
+      } else if (name === 'br' || name === 'cr') {
+        text += '\n';
+      } else if (name !== 'instrText' && name !== 'delText' && name !== 'del') {
+        visit(child);
+      }
+    }
+  };
+  visit(paragraph);
+  return text;
+}
+
+function docxCellText(cell: Element): string {
+  const parts: string[] = [];
+  const visit = (element: Element) => {
+    for (const child of Array.from(element.children)) {
+      if (child.localName === 'p') {
+        const text = docxParagraphText(child).replace(/\s+/g, ' ').trim();
+        if (text) parts.push(text);
+      } else if (child.localName !== 'tbl') {
+        visit(child);
+      }
+    }
+  };
+  visit(cell);
+  return parts.join(' ');
+}
+
+const MAX_DOCX_ENTRIES = 5000;
+const MAX_DOCX_EXPANDED_BYTES = 50 * 1024 * 1024;
+
+async function extractDocxPages(data: ArrayBuffer): Promise<LocalPage[]> {
+  const { unzipSync, strFromU8 } = await import('fflate');
+  let files: Record<string, Uint8Array>;
+  try {
+    let entries = 0;
+    let expanded = 0;
+    files = unzipSync(new Uint8Array(data), {
+      filter: (file) => {
+        entries += 1;
+        expanded += file.originalSize;
+        if (entries > MAX_DOCX_ENTRIES || expanded > MAX_DOCX_EXPANDED_BYTES) {
+          throw new LocalFileError('This Word document expands too much to preview safely.');
+        }
+        return true;
+      },
+    });
+  } catch (error) {
+    if (error instanceof LocalFileError) throw error;
+    throw new LocalFileError('This file does not look like a valid Word (.docx) document.');
+  }
+  const contentTypes = files['[Content_Types].xml'];
+  const documentXml = files['word/document.xml'];
+  if (!contentTypes || !documentXml) {
+    throw new LocalFileError('This file does not look like a valid Word (.docx) document.');
+  }
+  const parsed = new DOMParser().parseFromString(strFromU8(documentXml), 'application/xml');
+  if (parsed.getElementsByTagNameNS('*', 'parsererror').length > 0) {
+    throw new LocalFileError('Could not read this Word document: the XML is malformed.');
+  }
+
+  const body = parsed.getElementsByTagNameNS('*', 'body')[0] ?? parsed.documentElement;
+  const blocks: string[] = [];
+  const processBlocks = (container: Element) => {
+    for (const child of Array.from(container.children)) {
+      const name = child.localName;
+      if (name === 'p') {
+        const text = docxParagraphText(child).trim();
+        if (text) blocks.push(text);
+      } else if (name === 'tbl') {
+        for (const row of Array.from(child.children)) {
+          if (row.localName !== 'tr') continue;
+          const cells: string[] = [];
+          let previous: string | null = null;
+          for (const cell of Array.from(row.children)) {
+            if (cell.localName !== 'tc') continue;
+            const text = docxCellText(cell);
+            // Merged cells can repeat the same text.
+            if (text && text !== previous) cells.push(text);
+            previous = text;
+          }
+          if (cells.length) blocks.push(cells.join(' | '));
+        }
+      } else if (name === 'sdt' || name === 'sdtContent' || name === 'customXml') {
+        processBlocks(child);
+      }
+    }
+  };
+  processBlocks(body);
+  const text = blocks.join('\n').trim();
+  if (!text) {
+    throw new LocalFileError('No selectable text was found in this Word document.');
+  }
+  // Word does not store fixed pagination, so DOCX content is cited as page 1 (matching backend).
+  return [{ page: 1, text }];
+}
+
+const HTML_SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template', 'svg']);
+const HTML_BLOCK_TAGS = new Set([
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'br',
+  'dd',
+  'div',
+  'dl',
+  'dt',
+  'figcaption',
+  'figure',
+  'footer',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hr',
+  'li',
+  'main',
+  'nav',
+  'ol',
+  'p',
+  'pre',
+  'section',
+  'table',
+  'td',
+  'th',
+  'tr',
+  'ul',
+]);
+
+function extractHtmlText(raw: string): string {
+  const parsed = new DOMParser().parseFromString(raw, 'text/html');
+  const parts: string[] = [];
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node.textContent ?? '');
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const element = node as Element;
+    const tag = element.tagName.toLowerCase();
+    if (HTML_SKIP_TAGS.has(tag)) return;
+    if (tag === 'br' || tag === 'hr') {
+      parts.push('\n');
+      return;
+    }
+    const block = HTML_BLOCK_TAGS.has(tag);
+    for (const child of Array.from(element.childNodes)) visit(child);
+    if (block) parts.push('\n');
+  };
+  if (parsed.body) visit(parsed.body);
+  return parts.join('');
+}
+
+/** Validate, extract text, and chunk a PDF, DOCX, or text file entirely in the browser. */
 export async function loadLocalDocument(file: File): Promise<LocalDocument> {
-  if (!/\.(pdf|txt)$/i.test(file.name)) {
-    throw new LocalFileError('Only .pdf and .txt files are supported.');
+  if (!isSupportedUploadName(file.name)) {
+    throw new LocalFileError(`Only ${SUPPORTED_TYPES_LABEL} files are supported.`);
   }
   if (file.size === 0) {
     throw new LocalFileError('The file is empty.');
@@ -1357,11 +1524,17 @@ export async function loadLocalDocument(file: File): Promise<LocalDocument> {
   }
 
   const data = await file.arrayBuffer();
+  const lowerName = file.name.toLowerCase();
   let pages: LocalPage[];
-  if (/\.pdf$/i.test(file.name)) {
+  if (lowerName.endsWith('.pdf')) {
     pages = await extractPdfPages(data);
+  } else if (lowerName.endsWith('.docx')) {
+    pages = await extractDocxPages(data);
   } else {
-    pages = [{ page: 1, text: decodeUtf8(data) }];
+    const raw = decodeUtf8(data);
+    const text =
+      lowerName.endsWith('.html') || lowerName.endsWith('.htm') ? extractHtmlText(raw) : raw;
+    pages = [{ page: 1, text }];
   }
   return buildLocalDocument(file.name, file.size, pages);
 }

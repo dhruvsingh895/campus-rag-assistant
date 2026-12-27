@@ -31,6 +31,9 @@ def test_defaults_match_local_ollama_stack() -> None:
         "retrieval_mode": "dense",
         "rerank_enabled": False,
         "rate_limit_enabled": True,
+        "rate_limit_ask": "10/minute",
+        "rate_limit_feedback": "20/minute",
+        "rate_limit_documents": "30/minute",
         "trust_proxy_headers": False,
         "max_upload_mb": 10,
         "gemini_llm_model": "gemini-2.5-flash-lite",
@@ -82,19 +85,9 @@ def test_embedding_dim_is_fixed_to_database_column() -> None:
         _settings(embedding_dim=384)
 
 
-@pytest.mark.parametrize(
-    "key",
-    ["change-me-to-a-long-random-string", "short", "x" * 23],
-)
-def test_production_requires_strong_admin_key(key: str) -> None:
-    with pytest.raises(ValidationError, match="ADMIN_API_KEY"):
-        _settings(app_env="production", admin_api_key=key)
-
-
-def test_production_accepts_long_admin_key() -> None:
-    settings = _settings(app_env="production", admin_api_key="z" * 32)
+def test_production_env_loads() -> None:
+    settings = _settings(app_env="production")
     assert settings.app_env == "production"
-    assert settings.admin_api_key == "z" * 32
 
 
 def test_json_formatter_emits_machine_readable_fields() -> None:

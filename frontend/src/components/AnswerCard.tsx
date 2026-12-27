@@ -92,7 +92,7 @@ export function AnswerCard({ turnId, response, onFeedback }: AnswerCardProps) {
             <p className="refusal__hint">
               {isBrowserPreview
                 ? 'This browser-only preview returns only sentences found in your uploaded file, so it will not guess. Try rephrasing the question with words used in the document.'
-                : 'The assistant only answers from uploaded files, so it will not guess. Try rephrasing the question or ask an administrator to upload the relevant document.'}
+                : 'The assistant only answers from uploaded files, so it will not guess. Try rephrasing the question or upload the relevant document in the Manage tab.'}
             </p>
           </div>
         </div>

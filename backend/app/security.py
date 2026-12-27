@@ -1,19 +1,26 @@
-"""Admin authentication, upload validation and prompt-injection heuristics."""
+"""Upload validation and prompt-injection heuristics."""
 
 from __future__ import annotations
 
+import io
 import re
-import secrets
 import unicodedata
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Annotated
 
-from fastapi import Header, HTTPException, status
-
-from app.config import get_settings
-
-ALLOWED_TYPES: dict[str, str] = {".pdf": "application/pdf", ".txt": "text/plain"}
+ALLOWED_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".csv": "text/csv",
+    ".json": "application/json",
+    ".html": "text/html",
+    ".htm": "text/html",
+}
+_DOCX_EXPANSION_FLOOR_BYTES = 50 * 1024 * 1024
+_DOCX_MAX_ENTRIES = 5000
 
 
 class UploadError(Exception):
@@ -31,21 +38,6 @@ class ValidatedUpload:
     extension: str
     content_type: str
     data: bytes
-
-
-def verify_admin_key(
-    x_admin_key: Annotated[str | None, Header(alias="X-Admin-Key")] = None,
-) -> None:
-    """Dependency for admin-only endpoints. Uses constant-time comparison."""
-    expected = get_settings().admin_api_key
-    if not x_admin_key or not expected or not secrets.compare_digest(
-        x_admin_key.encode("utf-8"), expected.encode("utf-8")
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="A valid X-Admin-Key header is required.",
-            headers={"WWW-Authenticate": "AdminKey"},
-        )
 
 
 def sanitize_filename(raw: str) -> str:
@@ -68,7 +60,9 @@ def validate_upload(filename: str, data: bytes, max_bytes: int) -> ValidatedUplo
     extension = Path(safe_name).suffix.lower()
     if extension not in ALLOWED_TYPES:
         raise UploadError(
-            415, "Unsupported file type. Only PDF (.pdf) and plain text (.txt) files are accepted."
+            415,
+            "Unsupported file type. Accepted formats: PDF (.pdf), Word (.docx), plain text (.txt), "
+            "Markdown (.md), CSV (.csv), JSON (.json), and HTML (.html/.htm).",
         )
     if len(data) == 0:
         raise UploadError(400, "The uploaded file is empty.")
@@ -80,6 +74,10 @@ def validate_upload(filename: str, data: bytes, max_bytes: int) -> ValidatedUplo
         head = data[:1024]
         if b"%PDF-" not in head:
             raise UploadError(400, "File does not look like a valid PDF (missing %PDF- header).")
+        return ValidatedUpload(safe_name, extension, ALLOWED_TYPES[extension], data)
+
+    if extension == ".docx":
+        _validate_docx_container(data, max_bytes)
         return ValidatedUpload(safe_name, extension, ALLOWED_TYPES[extension], data)
 
     # Plain text: must be valid UTF-8, human-readable text, no NUL/binary content.
@@ -95,6 +93,25 @@ def validate_upload(filename: str, data: bytes, max_bytes: int) -> ValidatedUplo
     if text and control_chars / len(text) > 0.01:
         raise UploadError(400, "Text file contains too many control characters to be plain text.")
     return ValidatedUpload(safe_name, extension, ALLOWED_TYPES[extension], data)
+
+
+def _validate_docx_container(data: bytes, max_bytes: int) -> None:
+    """Check the DOCX ZIP structure without decompressing it into memory."""
+    if not data.startswith(b"PK\x03\x04"):
+        raise UploadError(400, "File does not look like a valid DOCX (missing ZIP header).")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > _DOCX_MAX_ENTRIES:
+                raise UploadError(400, "The DOCX contains too many archive entries.")
+            names = {info.filename for info in entries}
+            if "[Content_Types].xml" not in names or "word/document.xml" not in names:
+                raise UploadError(400, "File is not a valid Word (.docx) document.")
+            expanded = sum(info.file_size for info in entries)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise UploadError(400, "File does not look like a valid DOCX archive.") from exc
+    if expanded > max(_DOCX_EXPANSION_FLOOR_BYTES, max_bytes * 20):
+        raise UploadError(413, "The DOCX expands to too much data and cannot be processed.")
 
 
 # Detection only: suspicious passages are flagged for observability and always wrapped as untrusted data.

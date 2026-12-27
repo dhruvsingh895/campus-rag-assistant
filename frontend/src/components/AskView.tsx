@@ -6,7 +6,6 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { readStoredAdminKey, storeAdminKey } from '../adminKey';
 import { DEMO_MODE, DemoModeError, askQuestion, submitFeedback, uploadDocument } from '../api';
 import { DEMO_SUGGESTED_QUESTIONS } from '../demoData';
 import { formatBytes } from '../format';
@@ -16,6 +15,7 @@ import {
   loadLocalDocument,
   type LocalDocument,
 } from '../localDocumentQa';
+import { ACCEPT_ATTRIBUTE, SUPPORTED_TYPES_LABEL, isSupportedUploadName } from '../uploadSupport';
 import type { AskResponse, DocumentItem } from '../types';
 import { AnswerCard } from './AnswerCard';
 
@@ -47,13 +47,12 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const counter = useRef(0);
 
-  // Static-demo only: a PDF/TXT parsed and searched entirely in this browser.
+  // Static-demo only: a PDF/DOCX/text file parsed and searched entirely in this browser.
   const [localDoc, setLocalDoc] = useState<LocalDocument | null>(null);
   const [localLoading, setLocalLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   // Live mode only: upload to the backend index and scope questions to one indexed document.
-  const [adminKey, setAdminKey] = useState(readStoredAdminKey);
   const [liveFile, setLiveFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -134,29 +133,22 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
   async function handleLiveUpload(event: FormEvent) {
     event.preventDefault();
     if (!liveFile) {
-      setUploadError('Choose a PDF or TXT file first.');
+      setUploadError('Choose a file first.');
       return;
     }
-    if (!/\.(pdf|txt)$/i.test(liveFile.name)) {
-      setUploadError('Only .pdf and .txt files are accepted.');
+    if (!isSupportedUploadName(liveFile.name)) {
+      setUploadError(`Only ${SUPPORTED_TYPES_LABEL} files are accepted.`);
       return;
     }
     if (liveFile.size > MAX_LOCAL_FILE_BYTES) {
       setUploadError('File is too large. The maximum size is 10 MB.');
       return;
     }
-    const key = adminKey.trim();
-    if (!key) {
-      setUploadError('Enter the admin key before uploading.');
-      return;
-    }
     setUploading(true);
     setUploadError(null);
     setUploadNotice(null);
     try {
-      const document = await uploadDocument(liveFile, key);
-      storeAdminKey(key);
-      setAdminKey(key);
+      const document = await uploadDocument(liveFile);
       setLiveFile(null);
       if (liveFileInputRef.current) liveFileInputRef.current.value = '';
       await onDocumentsChanged();
@@ -213,8 +205,8 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
         <div>
           <h3>Ask about your own file</h3>
           <p className="muted small">
-            Upload a PDF or TXT (up to 10 MB). It is read and searched only in this browser tab —
-            nothing is sent anywhere and no LLM is called.
+            Upload a {SUPPORTED_TYPES_LABEL} file (up to 10 MB). It is read and searched only in this
+            browser tab — nothing is sent anywhere and no LLM is called.
           </p>
         </div>
         <span
@@ -248,12 +240,12 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
 
       <div className="file-scope__upload">
         <label className="file-scope__label" htmlFor="local-file-input">
-          {localDoc ? 'Replace file' : 'Choose a PDF or TXT'}
+          {localDoc ? 'Replace file' : 'Choose a PDF, DOCX, or text file'}
         </label>
         <input
           id="local-file-input"
           type="file"
-          accept=".pdf,.txt,application/pdf,text/plain"
+          accept={ACCEPT_ATTRIBUTE}
           onChange={(event) => void handleLocalFileChange(event)}
           disabled={localLoading}
         />
@@ -286,8 +278,9 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
         <div>
           <h3>Ask about a document</h3>
           <p className="muted small">
-            Upload a PDF or TXT to the index (admin key required), or focus questions on one already
-            indexed file. Uploads are embedded by the backend and answered by the live LLM.
+            Upload a {SUPPORTED_TYPES_LABEL} file to the shared index, or focus questions on one
+            already indexed file. No sign-in or key is needed; uploads are embedded by the backend
+            and answered by the live LLM.
           </p>
         </div>
         <div className="file-scope__scope">
@@ -309,27 +302,14 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
 
       <form className="file-scope__upload" onSubmit={(event) => void handleLiveUpload(event)}>
         <label className="file-scope__label" htmlFor="ask-doc-file">
-          Upload a PDF or TXT to ask about
+          Upload a file to ask about
         </label>
         <input
           id="ask-doc-file"
           ref={liveFileInputRef}
           type="file"
-          accept=".pdf,.txt,application/pdf,text/plain"
+          accept={ACCEPT_ATTRIBUTE}
           onChange={handleLiveFileChange}
-          disabled={uploading}
-        />
-        <label className="sr-only" htmlFor="ask-admin-key">
-          Admin key for uploads
-        </label>
-        <input
-          id="ask-admin-key"
-          type="password"
-          value={adminKey}
-          onChange={(event) => setAdminKey(event.target.value)}
-          placeholder="Admin key"
-          autoComplete="off"
-          spellCheck={false}
           disabled={uploading}
         />
         <button
@@ -405,9 +385,9 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
                   page.
                 </p>
                 <p className="notice notice--demo">
-                  Pick a recorded sample question below, or upload your own PDF/TXT above to search it
-                  privately in your browser. Typing any other question without a file shows a
-                  static-demo notice instead of a live answer.
+                  Pick a recorded sample question below, or upload your own PDF, DOCX, or text file
+                  above to search it privately in your browser. Typing any other question without a
+                  file shows a static-demo notice instead of a live answer.
                 </p>
               </>
             )
@@ -420,8 +400,8 @@ export function AskView({ documents, onDocumentsChanged }: AskViewProps) {
           )}
           {!DEMO_MODE && documents.length === 0 && (
             <p className="notice notice--warning">
-              No documents are indexed yet. Upload a PDF or TXT in the box above (admin key required) or
-              open the <strong>Admin</strong> tab.
+              No documents are indexed yet. Upload a PDF, DOCX, or text file in the box above or open
+              the <strong>Manage</strong> tab.
             </p>
           )}
           {!localDoc && chips}

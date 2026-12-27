@@ -23,7 +23,7 @@ from app.extraction import ExtractionError
 from app.logging_config import configure_logging
 from app.rate_limit import limiter
 from app.reranker import RerankerError
-from app.routers import admin, public
+from app.routers import documents, public
 from app.security import UploadError
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Admin-Key", "X-Request-ID"],
+        allow_headers=["Content-Type", "X-Request-ID"],
         expose_headers=["X-Request-ID"],
     )
 
@@ -171,7 +171,7 @@ def create_app() -> FastAPI:
         return _error(503, "The database is temporarily unavailable. Please try again.")
 
     app.include_router(public.router)
-    app.include_router(admin.router)
+    app.include_router(documents.router)
     return app
 
 

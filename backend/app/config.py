@@ -27,9 +27,6 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "postgresql+psycopg://rag:rag@localhost:5433/rag"
 
-    # Admin
-    admin_api_key: str = "change-me-to-a-long-random-string"
-
     # AI provider
     ai_provider: Literal["ollama", "gemini", "nvidia"] = "ollama"
     ollama_base_url: str = "http://localhost:11434"
@@ -82,7 +79,7 @@ class Settings(BaseSettings):
     trust_proxy_headers: bool = False
     rate_limit_ask: str = "10/minute"
     rate_limit_feedback: str = "20/minute"
-    rate_limit_admin: str = "30/minute"
+    rate_limit_documents: str = "30/minute"
 
     # CORS
     cors_origins: str = "http://localhost:5173,http://localhost:8080"
@@ -115,9 +112,6 @@ class Settings(BaseSettings):
             raise ValueError("TOP_K must be >= 1")
         if self.embedding_dim != 768:
             raise ValueError("EMBEDDING_DIM must be 768 (the database column is vector(768))")
-        if self.app_env == "production":
-            if self.admin_api_key == "change-me-to-a-long-random-string" or len(self.admin_api_key) < 24:
-                raise ValueError("Set a strong ADMIN_API_KEY (>= 24 chars) in production")
         return self
 
 

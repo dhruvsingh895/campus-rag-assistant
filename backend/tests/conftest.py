@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import os
 import re
@@ -16,13 +17,12 @@ os.environ["LOG_LEVEL"] = "CRITICAL"
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://rag:rag@localhost:5433/rag_test"
 )
-os.environ["ADMIN_API_KEY"] = "test-admin-key-0123456789"
 os.environ["AI_PROVIDER"] = "ollama"
 os.environ["EMBEDDING_BACKEND"] = "provider"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
 os.environ["RATE_LIMIT_ASK"] = "10/minute"
 os.environ["RATE_LIMIT_FEEDBACK"] = "20/minute"
-os.environ["RATE_LIMIT_ADMIN"] = "30/minute"
+os.environ["RATE_LIMIT_DOCUMENTS"] = "30/minute"
 os.environ["MAX_UPLOAD_MB"] = "1"
 os.environ["UPLOAD_DIR"] = str((BACKEND_DIR / "data" / "test_uploads").resolve())
 os.environ["CHUNK_SIZE_TOKENS"] = "300"
@@ -34,12 +34,10 @@ os.environ["LLM_NUM_CTX"] = "4096"
 
 import pymupdf  # noqa: E402
 import pytest  # noqa: E402
+from docx import Document as DocxDocument  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
-
-ADMIN_KEY = "test-admin-key-0123456789"
-ADMIN_HEADERS = {"X-Admin-Key": ADMIN_KEY}
 
 ATTENDANCE_SENTENCE = "Students must attend at least 80% of scheduled classes."
 ATTENDANCE_TEXT = (
@@ -78,6 +76,22 @@ def make_pdf_bytes(pages: list[str], *, title: str = "") -> bytes:
     data = document.tobytes()
     document.close()
     return data
+
+
+def make_docx_bytes(
+    paragraphs: list[str], table_rows: list[list[str]] | None = None
+) -> bytes:
+    document = DocxDocument()
+    for paragraph in paragraphs:
+        document.add_paragraph(paragraph)
+    if table_rows:
+        table = document.add_table(rows=len(table_rows), cols=max(len(row) for row in table_rows))
+        for row_index, row in enumerate(table_rows):
+            for column_index, value in enumerate(row):
+                table.cell(row_index, column_index).text = value
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
 
 
 @pytest.fixture(scope="session", autouse=True)

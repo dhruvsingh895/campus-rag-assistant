@@ -1,3 +1,4 @@
+import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
   LOCAL_REFUSAL,
@@ -42,6 +43,31 @@ Technologies: React, TypeScript, SQLite
 
 function textFile(content: string, name = 'policy.txt'): File {
   return new File([content], name, { type: 'text/plain' });
+}
+
+function docxFile(name = 'policy.docx'): File {
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Attendance Policy. Students must attend at least 80% of scheduled classes in every course.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Library Services. Students may borrow up to five books for fourteen days.</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr><w:tc><w:p><w:r><w:t>Loan type</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Limit</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>Books</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Five for 14 days</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>`;
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+</Types>`;
+  const archive = zipSync({
+    '[Content_Types].xml': strToU8(contentTypes),
+    'word/document.xml': strToU8(documentXml),
+  });
+  return new File([new Uint8Array(archive)], name, {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
 }
 
 describe('browser-only local document Q&A', () => {
@@ -236,10 +262,50 @@ describe('browser-only local document Q&A', () => {
     expect(response.sources[0].quote).toContain('08:00 to 22:00');
   });
 
+  it('parses DOCX paragraphs and tables in the browser and answers from them', async () => {
+    const document = await loadLocalDocument(docxFile());
+    expect(document.filename).toBe('policy.docx');
+    expect(document.pageCount).toBe(1);
+    expect(document.chunks.map((chunk) => chunk.content).join('\n')).toContain(
+      'Books | Five for 14 days',
+    );
+
+    const attendance = answerFromLocalDocument(
+      document,
+      'What is the minimum attendance requirement?',
+    );
+    expect(attendance.refused).toBe(false);
+    expect(attendance.sources[0].filename).toBe('policy.docx');
+    expect(attendance.sources[0].page).toBe(1);
+    expect(attendance.sources[0].quote).toContain('80% of scheduled classes');
+
+    const library = answerFromLocalDocument(document, 'How many books can students borrow?');
+    expect(library.refused).toBe(false);
+    expect(library.sources[0].quote).toContain('five books');
+  });
+
+  it('parses HTML into plain text without scripts or styles', async () => {
+    const html = new File(
+      [
+        '<html><head><style>.x{color:red}</style><script>alert(1)</script></head>' +
+          '<body><h1>Library Hours</h1><p>The library is open from 08:00 to 22:00 on weekdays.</p></body></html>',
+      ],
+      'hours.html',
+      { type: 'text/html' },
+    );
+    const document = await loadLocalDocument(html);
+    const allText = document.chunks.map((chunk) => chunk.content).join('\n');
+    expect(allText).not.toContain('color:red');
+    expect(allText).not.toContain('alert');
+    const response = answerFromLocalDocument(document, 'What are the library hours on weekdays?');
+    expect(response.refused).toBe(false);
+    expect(response.sources[0].quote).toContain('08:00 to 22:00');
+  });
+
   it('rejects unsupported, empty, oversized, and non-UTF-8 files with clear messages', async () => {
-    await expect(loadLocalDocument(textFile('hello', 'notes.docx'))).rejects.toMatchObject({
+    await expect(loadLocalDocument(textFile('hello', 'notes.exe'))).rejects.toMatchObject({
       name: 'LocalFileError',
-      message: 'Only .pdf and .txt files are supported.',
+      message: 'Only PDF, DOCX, TXT, MD, CSV, JSON, or HTML files are supported.',
     });
     await expect(loadLocalDocument(textFile('', 'empty.txt'))).rejects.toBeInstanceOf(LocalFileError);
     await expect(loadLocalDocument(textFile('   \n\n  ', 'blank.txt'))).rejects.toMatchObject({
