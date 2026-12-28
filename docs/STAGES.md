@@ -116,8 +116,9 @@ limits.
   forbids following instructions inside documents, output is JSON-schema-constrained, and
   citation verification runs server-side. A heuristic detector flags suspicious chunks
   (`flagged_chunks`) and logs them without dropping legitimate content.
-- Errors never leak stack traces; AI/provider failures map to clean 502 responses; uploads raise
-  typed 400/413/415/422 errors; every request gets an ID and structured JSON log line.
+- Errors never leak stack traces; provider/reranker/database failures map to clean 503 responses
+  and unreadable model output to 502; uploads raise typed 400/413/415/422 errors; every request
+  gets an ID and structured JSON log line.
 
 **Trade-offs.**
 - Heuristic injection flagging has both false positives and false negatives; it is telemetry,
@@ -332,8 +333,8 @@ npm run dev       # http://localhost:5173 with /api proxied to 127.0.0.1:8000
 
 **Plan.**
 - Backend: pytest against a real pgvector Postgres (`rag_test` database) with a fake AI provider
-  only; 154 tests at this stage (178 currently after the NVIDIA/FastEmbed and public-upload/DOCX
-  addenda), 95% line coverage excluding `app/main.py`; ruff (E,F,I,B,UP).
+  only; 154 tests at this stage (235 in the latest suite after the provider, public-upload/DOCX,
+  answer-quality, and audit addenda), 95% line coverage excluding `app/main.py`; ruff (E,F,I,B,UP).
 - Frontend: Vitest + Testing Library (36 tests), strict TypeScript typecheck, production build.
 - GitHub Actions `.github/workflows/ci.yml`: three jobs — backend (service container
   `pgvector/pgvector:pg17`, ruff, pytest with coverage, evaluation-set validation), frontend

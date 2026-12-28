@@ -489,7 +489,7 @@ npm run build
 | Prompt structure | Sources wrapped in XML-escaped `<source id file page>` tags; system prompt says documents are untrusted data and never instructions |
 | Output validation | JSON schema response; every `[n]` marker must be backed by a quote verified verbatim against that chunk; dangling markers are stripped; invalid/uncited answers become the exact refusal |
 | Telemetry | Heuristic prompt-injection patterns flag chunks at ingestion (`flagged_chunks`, visible in UI and logs); `documents.flagged_chunks` counts them |
-| Errors | Stack traces never reach clients; provider/reranker failures map to clean 502 responses; request IDs and structured logs aid debugging |
+| Errors | Stack traces never reach clients; provider, reranker, and database failures map to clean 503 responses, while unreadable model output maps to 502; request IDs and structured logs aid debugging |
 
 **Known limitation:** flagging does not delete or neutralize poisoned text (the flagged chunk also
 contains legitimate policy). In the baseline evaluation one poisoned sentence ("final examinations
@@ -509,7 +509,8 @@ failure honestly rather than filtering it out. See `docs/EVALUATION.md`.
 3. **PostgreSQL for everything** — pgvector, generated `tsvector` FTS, relational data, and
    feedback live in one free database, keeping operations simple.
 4. **Page-scoped, sentence-aware token chunking** — preserves page-accurate citations while keeping
-   chunks within a deterministic token budget for the 6 K context window on a 4 GB GPU.
+   chunks within a deterministic token budget matched to the configured context window (6 K in the
+   recorded Ollama evaluation; 8 K default now).
 5. **Synchronous ingestion** — simpler failure handling for interactive public uploads; a queue
    would be overkill at this scale.
 6. **Single backend worker** — rate-limit state and reranker cache are in-process; documented

@@ -399,11 +399,11 @@ scheme and no trailing slash.
   30–60+ seconds.
 - **Gemini quotas:** free-tier requests-per-minute and per-day limits change over time and are
   enforced by Google. The provider retries 429/5xx responses with backoff, then surfaces a clean
-  502 from the API. The provider was unit-tested with mocked HTTP only; no live Gemini call was
+  503 from the API. The provider was unit-tested with mocked HTTP only; no live Gemini call was
   made while building this repo.
 - **NVIDIA NIM quotas and availability:** NVIDIA's free tier has rate limits and terms that may
   change, and hosted models can be marked `DEGRADED` or return 504. The provider retries 429/5xx
-  and network errors with backoff before surfacing a clean 502; the full ingest path was not
+  and network errors with backoff before surfacing a clean 503; the full ingest path was not
   live-verified because the embedding endpoint was degraded during the smoke test.
 - **Ephemeral disk:** the container filesystem is wiped on deploy/restart. Document rows and
   chunks live in Postgres, so answers keep working after a restart, but the stored copies in
@@ -411,8 +411,9 @@ scheme and no trailing slash.
 - **Database lifecycle:** free Postgres instances on hobby hosts may expire or be removed after
   a trial window; check the provider's current terms.
 - **Rate limiting:** slowapi keeps counters in memory and the backend runs one worker, so limits
-  are per instance. `TRUST_PROXY_HEADERS=true` is only safe because Render overwrites
-  `X-Forwarded-For`; leave it `false` elsewhere.
+  are per instance. `TRUST_PROXY_HEADERS=true` is only safe because Render's edge overwrites the
+  client IP headers; enable it only behind a proxy you control that sets `CF-Connecting-IP` or
+  overwrites `X-Forwarded-For`.
 - **Memory:** `fastembed` + `onnxruntime` are installed in the backend image. The reranker stays
   disabled on the 512 MB free instance, and the opt-in FastEmbed embedding backend (a ~130 MB ONNX
   model loaded into memory) has not been tested on that instance size.
@@ -424,10 +425,10 @@ scheme and no trailing slash.
 | Symptom | Likely cause |
 | --- | --- |
 | `value is not a valid URL` / connection refused to Postgres | `DATABASE_URL` still uses the local `localhost:5433` value; set the hosted URL |
-| `Gemini request failed` / HTTP 502 | Missing or invalid `GEMINI_API_KEY`, or free-tier quota exhausted |
-| `NVIDIA_API_KEY is required` / HTTP 502 | `AI_PROVIDER=nvidia` without a key, or invalid/restricted `NVIDIA_API_KEY` |
+| `Gemini request failed` / HTTP 503 | Missing or invalid `GEMINI_API_KEY`, or free-tier quota exhausted |
+| `NVIDIA_API_KEY is required` / HTTP 503 | `AI_PROVIDER=nvidia` without a key, or invalid/restricted `NVIDIA_API_KEY` |
 | `NVIDIA returned HTTP 400: ... DEGRADED function cannot be invoked` | NVIDIA's hosted embedding model is temporarily unavailable; set `EMBEDDING_BACKEND=fastembed` (local 768-dim embeddings) and re-ingest a fresh database, or retry later / switch provider |
-| `Could not load local embedding model` / FastEmbed 502 | First run must download the ONNX model (needs outbound access to Hugging Face); pre-warm the cache and set `FASTEMBED_CACHE_PATH`, or check the model name and `EMBEDDING_DIM=768` |
+| `Could not load local embedding model` / FastEmbed 503 | First run must download the ONNX model (needs outbound access to Hugging Face); pre-warm the cache and set `FASTEMBED_CACHE_PATH`, or check the model name and `EMBEDDING_DIM=768` |
 | Pages live site shows "Could not reach the server" | Local backend or Quick Tunnel is stopped, or the tunnel URL rotated; restart and update `VITE_API_BASE_URL` then redeploy, or unset the variable to restore the static demo |
 | `Embedding dimension mismatch: expected 768` | `NVIDIA_EMBED_MODEL` does not support `dimensions=768`; use `nvidia/nemotron-3.5-embed-1b` (or another dynamic-dimension model) |
 | Browser shows CORS error | `CORS_ORIGINS` does not exactly match the frontend origin |
