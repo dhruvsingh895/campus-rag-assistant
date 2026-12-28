@@ -40,6 +40,7 @@ def test_defaults_match_local_ollama_stack() -> None:
         "trust_proxy_headers": False,
         "trusted_hosts": "*",
         "max_upload_mb": 50,
+        "max_pdf_pages": 500,
         "gemini_llm_model": "gemini-2.5-flash-lite",
         "gemini_embed_model": "gemini-embedding-001",
         "nvidia_base_url": "https://integrate.api.nvidia.com/v1",

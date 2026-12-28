@@ -201,7 +201,7 @@ read-only static showcase with recorded answers and a browser-only file preview:
   (not the document refusal string). Server-side upload/delete and feedback are visibly disabled.
   No API keys or network requests are involved.
 - **Ask about your own file:** the Ask tab also accepts a local PDF, DOCX, TXT, MD, CSV, JSON, or
-  HTML file (up to 50 MB / 200 PDF pages). `pdfjs-dist` extracts PDF page text in the browser
+  HTML file (up to 50 MB / 500 PDF pages). `pdfjs-dist` extracts PDF page text in the browser
   (lazy-loaded worker chunk), `fflate` reads DOCX paragraphs and tables in document order (page 1),
   and UTF-8 text/HTML files are read locally with scripts/styles stripped (page 1). A line-aware,
   section-scoped BM25-style keyword ranker selects verbatim extracts with file/page citations, or

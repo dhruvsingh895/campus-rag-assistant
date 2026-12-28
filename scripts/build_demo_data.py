@@ -76,7 +76,7 @@ def load_corpus(
         extension = path.suffix.lower()
         content_type = "application/pdf" if extension == ".pdf" else "text/plain"
         data = path.read_bytes()
-        pages = extract_pages(data, extension, max_pages=200)
+        pages = extract_pages(data, extension, max_pages=500)
         drafts = chunk_pages(pages, CHUNK_SIZE, CHUNK_OVERLAP)
         meta = meta_by_name[path.name]
         if len(pages) != meta["pages"] or len(drafts) != meta["chunks"]:

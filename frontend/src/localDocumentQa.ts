@@ -19,7 +19,7 @@ import {
 
 export const LOCAL_REFUSAL = "I couldn't find this in the documents.";
 export const MAX_LOCAL_FILE_BYTES = MAX_UPLOAD_BYTES;
-export const MAX_LOCAL_PDF_PAGES = 200;
+export const MAX_LOCAL_PDF_PAGES = 500;
 
 const MAX_CHUNK_CHARS = 900;
 const MAX_LONG_SENTENCE_CHARS = 1100;

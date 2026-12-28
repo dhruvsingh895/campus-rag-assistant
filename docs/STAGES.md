@@ -105,7 +105,8 @@ limits.
 - Upload validation: extension whitelist (`.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.json`,
   `.html`, `.htm`), `%PDF-` magic bytes, DOCX ZIP container structure + entry-count/expanded-size
   guards, strict UTF-8 decode for text formats, control-character and empty checks, 50 MB default
-  size cap (with early `Content-Length` 413; raised from the original 10 MB), 200-page PDF cap,
+  size cap (with early `Content-Length` 413; raised from the original 10 MB), 500-page PDF cap
+  (raised from 200),
   sanitized filenames, ignore client
   `Content-Type`; SHA-256 duplicates → 409.
 - Rate limits via slowapi per client IP for `/api/ask`, `/api/feedback`, and `/api/documents`
