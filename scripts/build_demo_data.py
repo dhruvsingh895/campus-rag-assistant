@@ -58,7 +58,9 @@ class CorpusDoc:
     document_id: str
 
 
-def load_corpus(meta_corpus: list[dict[str, Any]]) -> tuple[list[CorpusDoc], list[tuple[CorpusDoc, ChunkDraft]]]:
+def load_corpus(
+    meta_corpus: list[dict[str, Any]],
+) -> tuple[list[CorpusDoc], list[tuple[CorpusDoc, ChunkDraft]]]:
     files = sorted(
         (path for path in SAMPLE_DOCS.iterdir() if path.suffix.lower() in {".pdf", ".txt"}),
         key=lambda path: path.name,

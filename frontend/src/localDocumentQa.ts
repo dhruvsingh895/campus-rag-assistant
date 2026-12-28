@@ -369,17 +369,17 @@ function buildLocalDocument(filename: string, sizeBytes: number, pages: LocalPag
     for (const section of parsePageSections(text)) {
       if (!section.units.length) {
         if (section.heading) {
-          const content = looksLikeInjection(section.heading) ? '' : section.heading;
-          if (content) {
-            if (looksLikeInjection(content)) flaggedChunks += 1;
-            chunks.push({
-              id: chunks.length + 1,
-              page: page.page,
-              content,
-              section: section.heading,
-              sectionKind: section.kind ?? undefined,
-            });
+          if (looksLikeInjection(section.heading)) {
+            flaggedChunks += 1;
+            continue;
           }
+          chunks.push({
+            id: chunks.length + 1,
+            page: page.page,
+            content: section.heading,
+            section: section.heading,
+            sectionKind: section.kind ?? undefined,
+          });
         }
         continue;
       }

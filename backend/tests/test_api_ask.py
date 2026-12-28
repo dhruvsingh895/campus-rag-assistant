@@ -455,6 +455,45 @@ def test_request_id_is_echoed_and_generated(client) -> None:
     assert re.fullmatch(r"[0-9a-f]{12}", generated.headers["X-Request-ID"])
 
 
+def test_unsafe_request_ids_are_replaced(client) -> None:
+    for unsafe in ["bad id", "x" * 65, "trace/slash", "<script>"]:
+        response = client.get("/api/health", headers={"X-Request-ID": unsafe})
+        assert response.status_code == 200
+        assert re.fullmatch(r"[0-9a-f]{12}", response.headers["X-Request-ID"])
+
+
+def test_early_413_upload_response_includes_cors_and_request_id(client) -> None:
+    # conftest sets MAX_UPLOAD_MB=1; add enough multipart overhead to exceed max + 64 KiB.
+    oversized = b"a" * (1024 * 1024 + 128 * 1024)
+    response = client.post(
+        "/api/documents",
+        files={"file": ("too-big.txt", oversized, "text/plain")},
+        headers={"Origin": "http://localhost:5173", "X-Request-ID": "trace-413"},
+    )
+    assert response.status_code == 413
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert response.headers["x-request-id"] == "trace-413"
+
+
+def test_trusted_hosts_middleware_rejects_unknown_hosts(monkeypatch, fake_provider) -> None:
+    from fastapi.testclient import TestClient
+
+    from app import main as main_module
+    from app.ai import get_ai_provider
+
+    patched_settings = main_module.settings.model_copy(
+        update={"trusted_hosts": "api.example.test,localhost"}
+    )
+    monkeypatch.setattr(main_module, "settings", patched_settings)
+    test_app = main_module.create_app()
+    test_app.dependency_overrides[get_ai_provider] = lambda: fake_provider
+    with TestClient(test_app) as host_client:
+        allowed = host_client.get("/api/health", headers={"Host": "api.example.test"})
+        assert allowed.status_code == 200
+        rejected = host_client.get("/api/health", headers={"Host": "evil.example"})
+        assert rejected.status_code == 400
+
+
 def test_health_reports_document_count(client) -> None:
     _upload_corpus(client)
     body = client.get("/api/health").json()

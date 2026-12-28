@@ -76,8 +76,13 @@ def load_results(split: str | None) -> list[dict[str, Any]]:
 def markdown_table(results: list[dict[str, Any]]) -> str:
     if not results:
         return "_No evaluation results found._"
+    header = (
+        "| Run | Split | Config | N | Retrieval hit | Answer correct | Citation accuracy | "
+        "Refusal accuracy (unans.) | False refusal (ans.) | Overall task acc. | "
+        "Latency mean / median / p95 (s) | Cost |"
+    )
     lines = [
-        "| Run | Split | Config | N | Retrieval hit | Answer correct | Citation accuracy | Refusal accuracy (unans.) | False refusal (ans.) | Overall task acc. | Latency mean / median / p95 (s) | Cost |",
+        header,
         "| --- | --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- | ---: |",
     ]
     for result in results:
@@ -101,30 +106,33 @@ def markdown_table(results: list[dict[str, Any]]) -> str:
         false_refusal_rate = false_refusals / summary["n_answerable"] if summary["n_answerable"] else None
         overall_correct = sum(1 for r in records if r.get("answer_correct") or r.get("correct_refusal"))
         overall_rate = overall_correct / summary["n_questions"] if summary["n_questions"] else None
-        lines.append(
-            "| `{label}` | {split} | {config} | {n} | {rh} ({rh_pct}) | {ac} ({ac_pct}) | {ca} ({ca_pct}) | {ra} ({ra_pct}) | {fr} ({fr_pct}) | {oa} ({oa_pct}) | {mean} / {median} / {p95} | ${cost:.2f} |".format(
-                label=meta["label"],
-                split=meta["split"],
-                config=config_label,
-                n=summary["n_questions"],
-                rh=_ratio(summary["retrieval_hits"], summary["n_answerable"]),
-                rh_pct=_pct(summary["retrieval_hit_rate"]),
-                ac=_ratio(summary["answers_correct"], summary["n_answerable"]),
-                ac_pct=_pct(summary["answer_correctness"]),
-                ca=citation_ratio,
-                ca_pct=_pct(summary["citation_accuracy"]),
-                ra=_ratio(summary["correct_refusals"], summary["n_unanswerable"]),
-                ra_pct=_pct(summary["refusal_accuracy_unanswerable"]),
-                fr=f"{false_refusals}/{summary['n_answerable']}",
-                fr_pct=_pct(false_refusal_rate),
-                oa=f"{overall_correct}/{summary['n_questions']}",
-                oa_pct=_pct(overall_rate),
-                mean=_seconds(latency["mean_ms"]),
-                median=_seconds(latency["median_ms"]),
-                p95=_seconds(latency["p95_ms"]),
-                cost=summary["cost"]["usd_total"],
-            )
+        row = (
+            "| `{label}` | {split} | {config} | {n} | {rh} ({rh_pct}) | {ac} ({ac_pct}) | "
+            "{ca} ({ca_pct}) | {ra} ({ra_pct}) | {fr} ({fr_pct}) | {oa} ({oa_pct}) | "
+            "{mean} / {median} / {p95} | ${cost:.2f} |"
+        ).format(
+            label=meta["label"],
+            split=meta["split"],
+            config=config_label,
+            n=summary["n_questions"],
+            rh=_ratio(summary["retrieval_hits"], summary["n_answerable"]),
+            rh_pct=_pct(summary["retrieval_hit_rate"]),
+            ac=_ratio(summary["answers_correct"], summary["n_answerable"]),
+            ac_pct=_pct(summary["answer_correctness"]),
+            ca=citation_ratio,
+            ca_pct=_pct(summary["citation_accuracy"]),
+            ra=_ratio(summary["correct_refusals"], summary["n_unanswerable"]),
+            ra_pct=_pct(summary["refusal_accuracy_unanswerable"]),
+            fr=f"{false_refusals}/{summary['n_answerable']}",
+            fr_pct=_pct(false_refusal_rate),
+            oa=f"{overall_correct}/{summary['n_questions']}",
+            oa_pct=_pct(overall_rate),
+            mean=_seconds(latency["mean_ms"]),
+            median=_seconds(latency["median_ms"]),
+            p95=_seconds(latency["p95_ms"]),
+            cost=summary["cost"]["usd_total"],
         )
+        lines.append(row)
     return "\n".join(lines)
 
 
@@ -135,8 +143,9 @@ def failure_lines(result: dict[str, Any]) -> list[str]:
         lines.append("_None._")
     for failure in result["summary"]["failures"]:
         cited = ", ".join(failure["cited"]) if failure["cited"] else "none"
+        reasons = "; ".join(failure["reasons"])
         lines.append(
-            f"- **{failure['id']}** ({failure['category']}): {failure['question']} — {'; '.join(failure['reasons'])}. "
+            f"- **{failure['id']}** ({failure['category']}): {failure['question']} — {reasons}. "
             f"Gold: {failure['gold'] or 'n/a'}; cited: {cited}."
         )
     lines.append("")

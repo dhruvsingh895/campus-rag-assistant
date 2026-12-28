@@ -117,6 +117,11 @@ def test_validate_rejects_fake_and_oversized_docx_archives() -> None:
         validate_upload("bomb.docx", bomb_buffer.getvalue(), MAX_BYTES)
     assert info.value.status_code == 413
 
+    # The expanded-size cap is fixed at 50 MB and must not scale up with a larger upload cap.
+    with pytest.raises(UploadError) as info:
+        validate_upload("bomb.docx", bomb_buffer.getvalue(), 50 * 1024 * 1024)
+    assert info.value.status_code == 413
+
 
 def test_validate_rejects_invalid_utf8() -> None:
     with pytest.raises(UploadError) as info:

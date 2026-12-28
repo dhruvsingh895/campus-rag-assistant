@@ -30,6 +30,7 @@ class GeminiProvider(AIProvider):
         embed_model: str,
         embedding_dim: int,
         llm_timeout_seconds: float = 120.0,
+        embed_timeout_seconds: float = 60.0,
         client: httpx.Client | None = None,
     ) -> None:
         if not api_key:
@@ -39,10 +40,14 @@ class GeminiProvider(AIProvider):
         self.embed_model = embed_model
         self.embedding_dim = embedding_dim
         self._llm_timeout = llm_timeout_seconds
-        self._client = client or httpx.Client(
-            base_url=_GEMINI_BASE_URL,
-            timeout=httpx.Timeout(connect=5.0, read=llm_timeout_seconds, write=30.0, pool=10.0),
+        self._embed_timeout = embed_timeout_seconds
+        timeout = httpx.Timeout(
+            connect=5.0,
+            read=max(llm_timeout_seconds, embed_timeout_seconds),
+            write=30.0,
+            pool=10.0,
         )
+        self._client = client or httpx.Client(base_url=_GEMINI_BASE_URL, timeout=timeout)
         self._owns_client = client is None
 
     def close(self) -> None:
@@ -108,7 +113,11 @@ class GeminiProvider(AIProvider):
                     for text in batch
                 ]
             }
-            data = self._post(f"/models/{self.embed_model}:batchEmbedContents", payload, timeout=60.0)
+            data = self._post(
+                f"/models/{self.embed_model}:batchEmbedContents",
+                payload,
+                timeout=self._embed_timeout,
+            )
             embeddings = data.get("embeddings")
             if not isinstance(embeddings, list) or len(embeddings) != len(batch):
                 raise AIProviderError("Gemini returned an unexpected number of embeddings.")

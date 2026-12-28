@@ -207,6 +207,23 @@ def test_ollama_generate_rejects_empty_content() -> None:
         )
 
 
+def test_ollama_uses_configured_llm_and_embed_timeouts() -> None:
+    seen: dict[str, float] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen[request.url.path] = request.extensions["timeout"]["read"]
+        if request.url.path == "/api/embed":
+            return httpx.Response(200, json={"embeddings": [[0.1, 0.2, 0.3]]})
+        return httpx.Response(200, json={"message": {"content": '{"answer": "ok"}'}})
+
+    provider = _ollama(handler, llm_timeout_seconds=9.5, embed_timeout_seconds=4.25)
+    provider.embed(["x"])
+    provider.generate(
+        "s", "u", json_schema=SCHEMA, max_tokens=10, temperature=0, seed=1, num_ctx=2048
+    )
+    assert seen == {"/api/embed": 4.25, "/api/chat": 9.5}
+
+
 # --------------------------------------------------------------------------- Gemini
 
 
@@ -252,6 +269,31 @@ def test_gemini_embed_rejects_bad_responses() -> None:
 def test_gemini_requires_api_key() -> None:
     with pytest.raises(AIProviderError, match="GEMINI_API_KEY"):
         _gemini(lambda request: httpx.Response(200), api_key="")
+
+
+def test_gemini_uses_configured_llm_and_embed_timeouts() -> None:
+    seen: dict[str, float] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen[request.url.path] = request.extensions["timeout"]["read"]
+        if request.url.path.endswith(":batchEmbedContents"):
+            return httpx.Response(
+                200, json={"embeddings": [{"values": [0.1, 0.2, 0.3]}]}
+            )
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": '{"answer": "ok"}'}]}}]},
+        )
+
+    provider = _gemini(handler, llm_timeout_seconds=8.0, embed_timeout_seconds=3.0)
+    provider.embed(["x"])
+    provider.generate(
+        "s", "u", json_schema=SCHEMA, max_tokens=10, temperature=0, seed=1, num_ctx=2048
+    )
+    assert seen == {
+        "/v1beta/models/gemini-embedding-001:batchEmbedContents": 3.0,
+        "/v1beta/models/gemini-2.5-flash-lite:generateContent": 8.0,
+    }
 
 
 def test_gemini_generate_parses_text_usage_and_skips_thoughts() -> None:
@@ -666,3 +708,41 @@ def test_build_provider_selects_provider_from_settings() -> None:
     assert local_embed.embed_model == "nomic-ai/nomic-embed-text-v1.5-Q"
     assert local_embed.embedding_dim == 768
     local_embed.close()
+
+
+def test_build_provider_passes_configured_timeouts_to_all_providers() -> None:
+    ollama_settings = Settings(
+        _env_file=None,
+        ai_provider="ollama",
+        llm_timeout_seconds=33.0,
+        embed_timeout_seconds=11.0,
+    )
+    ollama = build_provider(ollama_settings)
+    assert ollama._llm_timeout == 33.0 and ollama._embed_timeout == 11.0
+    ollama.close()
+
+    gemini = build_provider(
+        Settings(
+            _env_file=None,
+            ai_provider="gemini",
+            gemini_api_key="k",
+            llm_timeout_seconds=34.0,
+            embed_timeout_seconds=12.0,
+        )
+    )
+    assert isinstance(gemini, GeminiProvider)
+    assert gemini._llm_timeout == 34.0 and gemini._embed_timeout == 12.0
+    gemini.close()
+
+    nvidia = build_provider(
+        Settings(
+            _env_file=None,
+            ai_provider="nvidia",
+            nvidia_api_key="nv-test",
+            llm_timeout_seconds=35.0,
+            embed_timeout_seconds=13.0,
+        )
+    )
+    assert isinstance(nvidia, NvidiaProvider)
+    assert nvidia._llm_timeout == 35.0 and nvidia._embed_timeout == 13.0
+    nvidia.close()

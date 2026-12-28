@@ -41,15 +41,29 @@ REFUSAL_TEXT = "I couldn't find this in the documents."
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--label", default=None, help="Result name; file is written to eval/results/<label>.json")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--label", default=None, help="Result name; file is written to eval/results/<label>.json"
+    )
     parser.add_argument("--split", choices=["dev", "test", "all"], default="dev")
     parser.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.json")
     parser.add_argument("--docs-dir", type=Path, default=ROOT / "sample_docs")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "eval" / "results")
-    parser.add_argument("--database-url", default=None, help="Eval DB (default: EVAL_DATABASE_URL or <DATABASE_URL>_eval)")
-    parser.add_argument("--validate-only", action="store_true", help="Check question ground truth against the docs and exit")
-    parser.add_argument("--limit", type=int, default=None, help="Debug: only run the first N questions of the split")
+    parser.add_argument(
+        "--database-url",
+        default=None,
+        help="Eval DB (default: EVAL_DATABASE_URL or <DATABASE_URL>_eval)",
+    )
+    parser.add_argument(
+        "--validate-only",
+        action="store_true",
+        help="Check question ground truth against the docs and exit",
+    )
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Debug: only run the first N questions of the split"
+    )
     parser.add_argument("--chunk-size", type=int, default=None)
     parser.add_argument("--overlap", type=int, default=None)
     parser.add_argument("--top-k", type=int, default=None)
@@ -57,7 +71,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--rrf-k", type=int, default=None)
     parser.add_argument("--hybrid-candidates", type=int, default=None)
     parser.add_argument("--rerank-candidates", type=int, default=None)
-    parser.add_argument("--rerank", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable cross-encoder reranking")
+    parser.add_argument(
+        "--rerank",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable/disable cross-encoder reranking",
+    )
     parser.add_argument("--rerank-model", default=None)
     parser.add_argument("--num-ctx", type=int, default=None)
     return parser.parse_args(argv)
@@ -294,18 +313,30 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         "correct_refusals": len(correctly_refused_unan),
         "false_refusal_rate_answerable": _rate([bool(r.get("refused")) for r in answerable]),
         "refusal_decision_accuracy": _rate(
-            [r.get("refused") is False for r in answerable] + [bool(r.get("correct_refusal")) for r in unanswerable]
+            [r.get("refused") is False for r in answerable]
+            + [bool(r.get("correct_refusal")) for r in unanswerable]
         ),
         "overall_task_accuracy": _rate(
-            [bool(r.get("answer_correct")) for r in answerable] + [bool(r.get("correct_refusal")) for r in unanswerable]
+            [bool(r.get("answer_correct")) for r in answerable]
+            + [bool(r.get("correct_refusal")) for r in unanswerable]
         ),
         "latency_ms": _latency_stats(latencies),
-        "retrieval_ms_mean": round(statistics.fmean([r["retrieval_ms"] for r in records if r.get("error") is None]), 1)
-        if latencies
-        else None,
-        "generation_ms_mean": round(statistics.fmean([r["generation_ms"] for r in records if r.get("error") is None]), 1)
-        if latencies
-        else None,
+        "retrieval_ms_mean": (
+            round(
+                statistics.fmean([r["retrieval_ms"] for r in records if r.get("error") is None]),
+                1,
+            )
+            if latencies
+            else None
+        ),
+        "generation_ms_mean": (
+            round(
+                statistics.fmean([r["generation_ms"] for r in records if r.get("error") is None]),
+                1,
+            )
+            if latencies
+            else None
+        ),
         "tokens": {
             "prompt_total": prompt_tokens,
             "completion_total": completion_tokens,
@@ -327,7 +358,15 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _normalize_text(text: str) -> str:
     normalized = text.lower()
-    for source, target in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u2013", "-"), ("\u2014", "-")):
+    replacements = (
+        ("\u2019", "'"),
+        ("\u2018", "'"),
+        ("\u201c", '"'),
+        ("\u201d", '"'),
+        ("\u2013", "-"),
+        ("\u2014", "-"),
+    )
+    for source, target in replacements:
         normalized = normalized.replace(source, target)
     return re.sub(r"\s+", " ", normalized).strip()
 
@@ -347,7 +386,11 @@ def check_required_facts(answer: str, patterns: list[str]) -> tuple[list[bool], 
 def build_label(args: argparse.Namespace, settings: Any) -> str:
     if args.label:
         return args.label
-    parts = [args.split, settings.retrieval_mode, f"c{settings.chunk_size_tokens}o{settings.chunk_overlap_tokens}"]
+    parts = [
+        args.split,
+        settings.retrieval_mode,
+        f"c{settings.chunk_size_tokens}o{settings.chunk_overlap_tokens}",
+    ]
     if settings.rerank_enabled:
         parts.append("rerank")
     return "_".join(parts)
@@ -358,6 +401,9 @@ def main(argv: list[str] | None = None) -> int:
     configure_eval_environment(args)
 
     # Import app modules only after DATABASE_URL / UPLOAD_DIR are set for this process.
+    from sqlalchemy import create_engine, func, select, text
+    from sqlalchemy.engine import make_url
+
     from app.ai import build_provider
     from app.answering import answer_question
     from app.config import get_settings
@@ -365,8 +411,6 @@ def main(argv: list[str] | None = None) -> int:
     from app.ingestion import clear_all_documents, ingest_document
     from app.models import Chunk, Document
     from app.prompts import REFUSAL_TEXT as APP_REFUSAL_TEXT
-    from sqlalchemy import func, select, text
-    from sqlalchemy.engine import make_url
 
     assert APP_REFUSAL_TEXT == REFUSAL_TEXT
 
@@ -396,7 +440,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Questions valid for split={args.split}: {split_counts}")
         print(f"Documents: {doc_summary}")
         print(f"Categories: {dict(sorted(cats.items()))}")
-        print("All answerable questions' required_facts match their gold page text. verified=false (pending human review).")
+        print(
+            "All answerable questions' required_facts match their gold page text. "
+            "verified=false (pending human review)."
+        )
         return 0
 
     # 2) Build settings for this experiment.
@@ -432,7 +479,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # 3) Prepare the evaluation database.
     eval_url = make_url(os.environ["DATABASE_URL"])
-    admin_engine = __import__("sqlalchemy").create_engine(eval_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    admin_engine = create_engine(
+        eval_url.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
     try:
         with admin_engine.connect() as conn:
             exists = conn.execute(
@@ -477,13 +526,23 @@ def main(argv: list[str] | None = None) -> int:
         total_tokens = int(db.scalar(select(func.coalesce(func.sum(Chunk.token_count), 0))) or 0)
         doc_count = int(db.scalar(select(func.count()).select_from(Document)) or 0)
     ingest_seconds = round(time.perf_counter() - ingest_started, 1)
-    print(f"Ingested {doc_count} docs -> {total_chunks} chunks ({total_tokens} indexed tokens) in {ingest_seconds}s")
+    print(
+        f"Ingested {doc_count} docs -> {total_chunks} chunks ({total_tokens} indexed tokens) "
+        f"in {ingest_seconds}s"
+    )
 
     # 5) Warm-up call so model loading is not counted in latency.
     if questions:
         with SessionLocal() as db:
             try:
-                answer_question(db, provider, "What is the minimum attendance requirement?", settings, reranker=reranker, log_query=False)
+                answer_question(
+                    db,
+                    provider,
+                    "What is the minimum attendance requirement?",
+                    settings,
+                    reranker=reranker,
+                    log_query=False,
+                )
             except Exception as exc:  # warm-up failure will surface again in the real loop
                 print(f"Warm-up failed (continuing): {type(exc).__name__}: {exc}")
                 db.rollback()
@@ -521,7 +580,9 @@ def main(argv: list[str] | None = None) -> int:
         }
         try:
             with SessionLocal() as db:
-                outcome = answer_question(db, provider, q["question"], settings, reranker=reranker, log_query=False)
+                outcome = answer_question(
+                    db, provider, q["question"], settings, reranker=reranker, log_query=False
+                )
             retrieved_simple = [
                 {
                     "chunk_id": c.chunk_id,
@@ -578,7 +639,11 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 record["correct_refusal"] = False
         records.append(record)
-        status = "ERR" if record["error"] else ("OK" if (record["answer_correct"] or record["correct_refusal"]) else "MISS")
+        status = (
+            "ERR"
+            if record["error"]
+            else ("OK" if (record["answer_correct"] or record["correct_refusal"]) else "MISS")
+        )
         print(
             f"[{index:02d}/{len(questions)}] {q['id']} {q['split']:<4} {status:<4} "
             f"{record['latency_ms'] if record['latency_ms'] is not None else '-'}ms  {q['question'][:70]}"
@@ -615,7 +680,11 @@ def main(argv: list[str] | None = None) -> int:
             "label": label,
             "split": args.split,
             "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "questions_file": str(args.questions.relative_to(ROOT)) if args.questions.is_relative_to(ROOT) else str(args.questions),
+            "questions_file": (
+                str(args.questions.relative_to(ROOT))
+                if args.questions.is_relative_to(ROOT)
+                else str(args.questions)
+            ),
             "questions_verified": False,
             "questions_note": (
                 "All questions are AI-drafted and marked verified=false; they have been checked "
@@ -634,16 +703,42 @@ def main(argv: list[str] | None = None) -> int:
     out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     print("\n=== SUMMARY ===")
-    print(f"label: {label}  split: {args.split}  n={summary['n_questions']}  config: {config_snapshot['retrieval_mode']}, "
-          f"chunks={settings.chunk_size_tokens}/{settings.chunk_overlap_tokens}, top_k={settings.top_k}, rerank={settings.rerank_enabled}")
-    print(f"retrieval_hit_rate: {summary['retrieval_hit_rate']}  ({summary['retrieval_hits']}/{summary['n_answerable']})")
-    print(f"answer_correctness: {summary['answer_correctness']}  ({summary['answers_correct']}/{summary['n_answerable']})")
-    print(f"citation_accuracy: {summary['citation_accuracy']}  (evaluated on {summary['citations_evaluated']} non-refused answers)")
-    print(f"refusal_accuracy_unanswerable: {summary['refusal_accuracy_unanswerable']}  ({summary['correct_refusals']}/{summary['n_unanswerable']})")
+    print(
+        f"label: {label}  split: {args.split}  n={summary['n_questions']}  "
+        f"config: {config_snapshot['retrieval_mode']}, "
+        f"chunks={settings.chunk_size_tokens}/{settings.chunk_overlap_tokens}, "
+        f"top_k={settings.top_k}, rerank={settings.rerank_enabled}"
+    )
+    print(
+        f"retrieval_hit_rate: {summary['retrieval_hit_rate']}  "
+        f"({summary['retrieval_hits']}/{summary['n_answerable']})"
+    )
+    print(
+        f"answer_correctness: {summary['answer_correctness']}  "
+        f"({summary['answers_correct']}/{summary['n_answerable']})"
+    )
+    print(
+        f"citation_accuracy: {summary['citation_accuracy']}  "
+        f"(evaluated on {summary['citations_evaluated']} non-refused answers)"
+    )
+    print(
+        f"refusal_accuracy_unanswerable: {summary['refusal_accuracy_unanswerable']}  "
+        f"({summary['correct_refusals']}/{summary['n_unanswerable']})"
+    )
     print(f"false_refusal_rate_answerable: {summary['false_refusal_rate_answerable']}")
-    print(f"refusal_decision_accuracy: {summary['refusal_decision_accuracy']}  overall_task_accuracy: {summary['overall_task_accuracy']}")
-    print(f"latency_ms: {summary['latency_ms']}  retrieval_ms_mean={summary['retrieval_ms_mean']}  generation_ms_mean={summary['generation_ms_mean']}")
-    print(f"cost: ${summary['cost']['usd_total']:.2f} ({summary['cost']['note']})  wall={total_seconds}s")
+    print(
+        f"refusal_decision_accuracy: {summary['refusal_decision_accuracy']}  "
+        f"overall_task_accuracy: {summary['overall_task_accuracy']}"
+    )
+    print(
+        f"latency_ms: {summary['latency_ms']}  "
+        f"retrieval_ms_mean={summary['retrieval_ms_mean']}  "
+        f"generation_ms_mean={summary['generation_ms_mean']}"
+    )
+    print(
+        f"cost: ${summary['cost']['usd_total']:.2f} ({summary['cost']['note']})  "
+        f"wall={total_seconds}s"
+    )
     print(f"failures: {len(summary['failures'])}  written: {out_path}")
     provider.close()
     engine.dispose()

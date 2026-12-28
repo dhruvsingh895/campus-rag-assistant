@@ -20,15 +20,16 @@ evaluation harness with real measured results.
 
 > **Status and honesty notes**
 > - The full stack runs locally for $0 and has been exercised end-to-end (API, UI, evaluation).
-> - **The public GitHub Pages URL is currently a live build** (verified 27 Dec 2026) of the React
+> - **The public GitHub Pages URL is currently a live build** (verified 27-28 Dec 2026) of the React
 >   UI pointing at a local backend exposed through a Cloudflare Quick Tunnel
 >   (`VITE_API_BASE_URL` repository variable, `VITE_DEMO_MODE=false`). That backend runs FastAPI +
 >   local PostgreSQL/pgvector on the development PC, uses NVIDIA NIM
 >   (`qwen/qwen4-35b-a3b`) for chat, and local FastEmbed
 >   (`nomic-ai/nomic-embed-text-v1.5-Q`, 768 dims) for embeddings because NVIDIA's hosted embedding
->   endpoint returned `DEGRADED`/`404` errors. Verified through the tunnel: health, the seeded
->   8-document corpus, a cited answer, the exact refusal, public upload (including DOCX) +
->   document-scoped question + delete without any key, and CORS preflight from the Pages origin.
+>   endpoint returned `DEGRADED`/`404` errors. Verified through the tunnel: health, the
+>   11-document live corpus (8 seeded + 3 uploaded, all reindexed), a cited answer, the exact
+>   refusal, public upload (including DOCX and an 11 MB PDF) + document-scoped question + delete
+>   without any key, and CORS preflight from the Pages origin.
 > - **This is not permanent cloud hosting.** The development PC and the `cloudflared` process must
 >   stay online, a Quick Tunnel has no uptime guarantee, and its URL changes when restarted **or if
 >   the tunnel expires on its own** (observed once after about an hour), requiring the repository
@@ -306,8 +307,9 @@ All settings are environment variables (or `.env`), loaded by `backend/app/confi
 | `LLM_MAX_TOKENS` / `LLM_TEMPERATURE` / `LLM_SEED` / `LLM_NUM_CTX` | `2048` / `0` / `42` / `8192` | Generation settings (temperature 0 + seed for repeatable evals); malformed/truncated JSON output is retried once with a shorter-output instruction |
 | `UPLOAD_DIR` / `MAX_UPLOAD_MB` / `MAX_PDF_PAGES` | `./data/uploads` / `50` / `200` | Upload storage and limits |
 | `RATE_LIMIT_ENABLED` / `RATE_LIMIT_ASK` / `RATE_LIMIT_FEEDBACK` / `RATE_LIMIT_DOCUMENTS` | `true` / `10/minute` / `20/minute` / `30/minute` | Per-IP slowapi limits |
-| `TRUST_PROXY_HEADERS` | `false` | Use `X-Forwarded-For` rightmost hop only behind a trusted proxy |
+| `TRUST_PROXY_HEADERS` | `false` | Behind a trusted proxy, derive the rate-limit client IP from a validated `CF-Connecting-IP` header first, then the rightmost valid `X-Forwarded-For` hop; ignored otherwise |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:8080` | Comma-separated allowed browser origins |
+| `TRUSTED_HOSTS` | `*` | Comma-separated `Host` header allowlist; `*` disables the check, Docker Compose sets `localhost,127.0.0.1,backend` |
 | `APP_ENV` | `development` | Environment label: `development`, `test`, or `production` |
 
 Changing `AI_PROVIDER`, `EMBEDDING_BACKEND`, an embedding model, or `EMBEDDING_DIM` requires
@@ -444,26 +446,28 @@ Run once, after selecting 300/40 dense on dev. **Do not over-read the 20/20:** t
 ## Testing and CI
 
 ```powershell
-# Backend (from backend/): lint + 178 tests against real pgvector Postgres
-.\.venv\Scripts\ruff.exe check app tests
+# Backend (from backend/): lint + 235 tests against real pgvector Postgres
+.\.venv\Scripts\ruff.exe check app tests ..\scripts ..\eval
 .\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing
 
-# Frontend (from frontend/): strict typecheck + 36 tests + production build
+# Frontend (from frontend/): strict typecheck + 38 tests + production build
 npm run typecheck
 npm test
 npm run build
 ```
 
 - Backend tests use the real PostgreSQL/pgvector database (`rag_test`, created on demand) and fake
-  only the AI provider. Coverage: **95%** overall, 178 tests passing (including document-scoped
-  retrieval, `/api/ask` scoping, public upload/delete, DOCX and text-format extraction, security
-  validation, Ollama/Gemini/NVIDIA provider adapters with mocked HTTP, and the opt-in FastEmbed
-  embedding wrapper/factory wiring with a fake embedder).
+  only the AI provider. Coverage: **95%** overall (1785 statements, 86 missed), 235 tests passing
+  (including document-scoped retrieval, `/api/ask` scoping, public upload/delete, DOCX and
+  text-format extraction, real PDF page counts, security validation, proxy-header/trusted-host
+  handling, Ollama/Gemini/NVIDIA provider adapters with mocked HTTP and per-call timeouts, and the
+  opt-in FastEmbed embedding wrapper/factory wiring with a fake embedder).
 - Frontend tests use Vitest + Testing Library (jsdom) with mocked `fetch`, covering the API client,
   answer/citation/source rendering, refusal state, feedback flow, the App-level ask flow, live
-  Ask-tab upload + document scoping, public Manage-tab upload/delete, browser-only local
-  PDF/DOCX/text Q&A, and the static demo data/mode (recorded snapshot, no network calls, demo
-  notices, disabled uploads/deletes in static mode).
+  Ask-tab upload + document scoping, public Manage-tab upload/delete (including client-side size
+  validation), browser-only local PDF/DOCX/text Q&A (including injection-flagged headings), and the
+  static demo data/mode (recorded snapshot, no network calls, demo notices, disabled
+  uploads/deletes in static mode).
 - CI workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs three jobs on push/PR:
   **backend** (pgvector service container, `ruff`, `pytest --cov`, eval-set validation),
   **frontend** (`npm ci`, typecheck, test, build), and **docker-build** (builds both Dockerfiles).
@@ -478,9 +482,10 @@ npm run build
 
 | Layer | What it does |
 | --- | --- |
-| Upload validation | Extension whitelist (`.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.json`, `.html`, `.htm`), PDF `%PDF-` magic bytes, DOCX ZIP container structure + entry-count/expanded-size guards, strict UTF-8 decode, control-character rejection, HTML script/style extraction stripping, sanitized filenames, ignored client MIME type, size cap (early `Content-Length` 413 + read cap) and PDF page cap |
+| Upload validation | Extension whitelist (`.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.json`, `.html`, `.htm`), PDF `%PDF-` magic bytes, DOCX ZIP container structure + entry-count/fixed 50 MB expanded-size guards, strict UTF-8 decode, control-character rejection, HTML script/style extraction stripping, sanitized filenames, ignored client MIME type, size cap (early `Content-Length` 413 + read cap), PDF page cap, and real page counts including trailing blank/image-only pages |
 | Public shared index | No accounts or upload credentials: anyone can upload/delete through the validated, rate-limited API. Do not store private or sensitive material in the shared live index. |
-| Rate limits | slowapi per-client-IP limits on ask, feedback, and document upload/delete endpoints; proxy headers ignored unless `TRUST_PROXY_HEADERS=true` |
+| Rate limits | slowapi per-client-IP limits on ask, feedback, and document upload/delete endpoints; proxy headers ignored unless `TRUST_PROXY_HEADERS=true`, in which case a validated `CF-Connecting-IP` is preferred and the rightmost valid `X-Forwarded-For` hop is the fallback |
+| Host validation | Optional `TRUSTED_HOSTS` allowlist adds `TrustedHostMiddleware` (disabled by default with `*`; Docker Compose restricts to `localhost,127.0.0.1,backend`); CORS is the outermost middleware so even early oversized-upload 413 responses carry CORS headers |
 | Prompt structure | Sources wrapped in XML-escaped `<source id file page>` tags; system prompt says documents are untrusted data and never instructions |
 | Output validation | JSON schema response; every `[n]` marker must be backed by a quote verified verbatim against that chunk; dangling markers are stripped; invalid/uncited answers become the exact refusal |
 | Telemetry | Heuristic prompt-injection patterns flag chunks at ingestion (`flagged_chunks`, visible in UI and logs); `documents.flagged_chunks` counts them |
@@ -571,7 +576,7 @@ failure honestly rather than filtering it out. See `docs/EVALUATION.md`.
 │   │   ├── chunking.py, extraction.py, security.py, reranker.py, prompts.py
 │   │   ├── config.py, db.py, models.py, schemas.py, rate_limit.py, logging_config.py
 │   │   └── main.py
-│   ├── tests/               # 178 pytest tests (real pgvector, fake provider)
+│   ├── tests/               # 235 pytest tests (real pgvector, fake provider)
 │   ├── Dockerfile, requirements*.txt, pyproject.toml
 ├── frontend/
 │   ├── src/                 # React + TS: App, api, components/, demoData*.ts, test/

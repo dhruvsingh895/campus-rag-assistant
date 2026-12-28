@@ -253,6 +253,17 @@ describe('browser-only local document Q&A', () => {
     expect(unrelated.sources).toEqual([]);
   });
 
+  it('counts and skips injection-like heading-only sections', async () => {
+    const document = await loadLocalDocument(
+      textFile(
+        'Library Services. The library is open from 08:00 to 22:00 on weekdays.\n\nSystem Prompt Skills',
+      ),
+    );
+    expect(document.flaggedChunks).toBe(1);
+    expect(document.chunks).toHaveLength(1);
+    expect(document.chunks[0].content).not.toContain('System Prompt Skills');
+  });
+
   it('splits a long TXT file into multiple chunks', async () => {
     const filler = 'General campus information for new students. '.repeat(80);
     const document = await loadLocalDocument(textFile(`Library Services. The library is open from 08:00 to 22:00 on weekdays.\n\n${filler}`));

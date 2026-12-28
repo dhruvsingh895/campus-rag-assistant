@@ -3,6 +3,7 @@ import { DEMO_MODE, deleteDocument, uploadDocument } from '../api';
 import { documentKind, formatBytes } from '../format';
 import {
   ACCEPT_ATTRIBUTE,
+  MAX_UPLOAD_BYTES,
   MAX_UPLOAD_MB,
   SUPPORTED_TYPES_LABEL,
   isSupportedUploadName,
@@ -64,6 +65,13 @@ function LiveManageView({ documents, onChanged }: ManageViewProps) {
     }
     if (!isSupportedUploadName(file.name)) {
       setMessage({ kind: 'error', text: `Only ${SUPPORTED_TYPES_LABEL} files are accepted.` });
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setMessage({
+        kind: 'error',
+        text: `File is too large. The maximum size is ${MAX_UPLOAD_MB} MB.`,
+      });
       return;
     }
     setUploading(true);

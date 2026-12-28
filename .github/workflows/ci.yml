@@ -42,7 +42,7 @@ jobs:
 
       - name: Lint (ruff)
         working-directory: backend
-        run: ruff check app tests
+        run: ruff check app tests ../scripts ../eval
 
       - name: Tests (pytest + coverage)
         working-directory: backend

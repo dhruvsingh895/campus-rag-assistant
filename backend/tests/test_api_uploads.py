@@ -104,6 +104,24 @@ def test_upload_pdf_preserves_pages(client) -> None:
         assert pages == [1, 2]
 
 
+def test_upload_pdf_page_count_includes_textless_pages_and_reindex_preserves_it(
+    client, fake_provider
+) -> None:
+    pdf = make_pdf_bytes(["Students must attend at least 80% of scheduled classes.", ""])
+    response = _upload(client, "trailing_blank.pdf", pdf)
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["page_count"] == 2
+    document_id = UUID(body["id"])
+    with SessionLocal() as db:
+        pages = set(
+            db.scalars(select(Chunk.page_number).where(Chunk.document_id == document_id)).all()
+        )
+        assert pages == {1}
+        updated = reindex_document(db, fake_provider, get_settings(), document_id)
+        assert updated.page_count == 2
+
+
 def test_upload_docx_extracts_paragraphs_and_tables(client) -> None:
     docx_bytes = make_docx_bytes(
         [

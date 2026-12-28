@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.ai.base import AIProvider, AIProviderError
 from app.chunking import chunk_pages
 from app.config import Settings
-from app.extraction import ExtractionError, extract_pages
+from app.extraction import ExtractionError, extract_document
 from app.models import Chunk, Document
 from app.security import UploadError, validate_upload
 
@@ -24,14 +24,25 @@ logger = logging.getLogger(__name__)
 
 def validate_and_extract(
     filename: str, data: bytes, settings: Settings
-) -> tuple[str, str, str, list]:
-    """Run all CPU-only checks. Raises UploadError / ExtractionError with client-safe messages."""
+) -> tuple[str, str, str, list, int]:
+    """Run all CPU-only checks. Raises UploadError / ExtractionError with client-safe messages.
+
+    Returns (filename, content_type, extension, chunk drafts, actual document page count).
+    """
     validated = validate_upload(filename, data, settings.max_upload_bytes)
-    pages = extract_pages(validated.data, validated.extension, settings.max_pdf_pages)
-    drafts = chunk_pages(pages, settings.chunk_size_tokens, settings.chunk_overlap_tokens)
+    extracted = extract_document(validated.data, validated.extension, settings.max_pdf_pages)
+    drafts = chunk_pages(
+        extracted.pages, settings.chunk_size_tokens, settings.chunk_overlap_tokens
+    )
     if not drafts:
         raise ExtractionError(422, "No usable text could be extracted from the document.")
-    return validated.filename, validated.content_type, validated.extension, drafts
+    return (
+        validated.filename,
+        validated.content_type,
+        validated.extension,
+        drafts,
+        extracted.page_count,
+    )
 
 
 def ingest_document(
@@ -44,7 +55,9 @@ def ingest_document(
 ) -> Document:
     """Synchronously ingest one uploaded document (PDF, DOCX, or UTF-8 text format)."""
     started = time.perf_counter()
-    safe_name, content_type, extension, drafts = validate_and_extract(filename, data, settings)
+    safe_name, content_type, extension, drafts, page_count = validate_and_extract(
+        filename, data, settings
+    )
 
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(select(Document).where(Document.sha256 == digest))
@@ -69,7 +82,7 @@ def ingest_document(
         sha256=digest,
         storage_path=stored_name,
         status="ready",
-        page_count=max(draft.page_number for draft in drafts),
+        page_count=page_count,
         chunk_count=len(drafts),
         flagged_chunks=sum(1 for draft in drafts if draft.flagged),
     )
@@ -150,8 +163,10 @@ def reindex_document(
         raise FileNotFoundError(f"Stored file for document {document_id} is missing: {stored_file}")
     stored_extension = Path(stored_name).suffix.lower() or Path(document.filename).suffix.lower()
     data = stored_file.read_bytes()
-    pages = extract_pages(data, stored_extension, settings.max_pdf_pages)
-    drafts = chunk_pages(pages, settings.chunk_size_tokens, settings.chunk_overlap_tokens)
+    extracted = extract_document(data, stored_extension, settings.max_pdf_pages)
+    drafts = chunk_pages(
+        extracted.pages, settings.chunk_size_tokens, settings.chunk_overlap_tokens
+    )
     if not drafts:
         raise ExtractionError(422, "No usable text could be extracted from the document.")
 
@@ -176,7 +191,7 @@ def reindex_document(
                 for index, draft in enumerate(drafts)
             ]
         )
-        document.page_count = max(draft.page_number for draft in drafts)
+        document.page_count = extracted.page_count
         document.chunk_count = len(drafts)
         document.flagged_chunks = sum(1 for draft in drafts if draft.flagged)
         document.status = "ready"

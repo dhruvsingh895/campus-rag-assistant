@@ -1,6 +1,6 @@
 # Deployment guide (free tier)
 
-**Current status (27 Dec 2026):** the GitHub Pages site at
+**Current status (28 Dec 2026):** the GitHub Pages site at
 <https://dhruvsingh895.github.io/campus-rag-assistant/> is deployed in **live mode**
 (`VITE_DEMO_MODE=false` via the repository variable `VITE_API_BASE_URL`). It calls a FastAPI +
 PostgreSQL/pgvector backend running on the development PC and exposed through a temporary Cloudflare
@@ -66,18 +66,22 @@ Quick Tunnel. It uses PostgreSQL 17 + pgvector on localhost, NVIDIA NIM for chat
 ONNX embeddings (no NVIDIA embedding calls). This avoids needing Render/Gemini credentials, but it
 is a temporary single-machine setup, not permanent hosting.
 
-Verified live on 27 Dec 2026 through the tunnel:
+Verified live on 27-28 Dec 2026 through the tunnel:
 
-- `GET /api/health` returned `status: ok`, `provider: nvidia+fastembed`, `documents: 8` (the seeded
-  sample corpus).
+- `GET /api/health` returned `status: ok`, `provider: nvidia+fastembed`; the corpus grew from the 8
+  seeded sample documents to 11 documents (3 uploaded files) and all were reindexed in place.
 - A seeded-corpus question returned a cited answer with filename, page, and verbatim quote; an
   out-of-scope question returned exactly `I couldn't find this in the documents.`
 - CORS preflight and `POST /api/ask` succeeded with `Origin: https://dhruvsingh895.github.io`.
-- Public upload without any authentication header returned 201 (including a DOCX upload); a
-  document-scoped `/api/ask` returned a cited answer quoting the uploaded file; delete returned 204
-  and the document count was restored to 8.
+- Public upload without any authentication header returned 201 (including a DOCX upload and an
+  11 MB PDF, cleaned up after the check); a document-scoped `/api/ask` returned a cited answer
+  quoting the uploaded file; delete returned 204 and the document count was restored.
 - A production live-mode frontend build embedded the tunnel origin, omitted the static-demo
   banner, and did not contain `NVIDIA_API_KEY` or any upload credential.
+- After the 28 Dec audit restart with `TRUST_PROXY_HEADERS=true`, tunnel health and a cited
+  `/api/ask` succeeded. A loopback probe with two distinct `CF-Connecting-IP` values confirmed
+  per-visitor buckets: one value received 404 for 20 `/api/feedback` requests then 429, while the
+  other still received 404 (not rate-limited).
 
 Setup from the repo root on the PC (`.env` is gitignored):
 
@@ -95,12 +99,18 @@ Setup from the repo root on the PC (`.env` is gitignored):
    FASTEMBED_CACHE_PATH=C:/path/to/backend/data/fastembed
    EMBEDDING_DIM=768
    RETRIEVAL_MODE=dense
+   MAX_UPLOAD_MB=50
+   TRUST_PROXY_HEADERS=true
+   TRUSTED_HOSTS=*
    CORS_ORIGINS=http://localhost:5173,http://localhost:8080,https://dhruvsingh895.github.io
    ```
 
    Uploads and deletes need no browser credential; the public shared index is limited by the
-   validation rules and per-IP rate limits. Rotate any `NVIDIA_API_KEY` that was ever pasted into
-   chat or logs.
+   validation rules and per-IP rate limits. `TRUST_PROXY_HEADERS=true` is safe here because
+   uvicorn binds only to `127.0.0.1` and all public traffic arrives through Cloudflare, which sets
+   `CF-Connecting-IP`; a validated `CF-Connecting-IP` is preferred, then the rightmost valid
+   `X-Forwarded-For` hop, so each visitor gets a separate rate-limit bucket. Rotate any
+   `NVIDIA_API_KEY` that was ever pasted into chat or logs.
 
 3. Start the backend on localhost only, then seed the sample corpus once:
 
@@ -152,10 +162,14 @@ Caveats of this live setup:
   with your own Cloudflare account.
 - Uploads and deletes are public on the shared index: any visitor can add or remove documents, so
   do not treat the live demo as private storage. Rate limits still apply.
-- `TRUST_PROXY_HEADERS` stays `false`, so slowapi sees the local tunnel connection as one client and
-  rate limits are effectively global across visitors. The local `.env` uses `20/minute` for ask and
-  `30/minute` for document uploads/deletes. Only enable proxy-header trust behind a proxy you
-  control that overwrites the header.
+- `TRUST_PROXY_HEADERS=true` in the local `.env` lets slowapi derive the visitor IP from a validated
+  `CF-Connecting-IP` header (sent by Cloudflare) or, failing that, the rightmost valid
+  `X-Forwarded-For` hop, so rate limits apply per visitor rather than globally to the tunnel
+  connection. This is safe only because uvicorn binds to `127.0.0.1`, so the tunnel is the only
+  public path in; never enable it on a backend directly reachable by clients that can spoof those
+  headers. The local `.env` uses `20/minute` for ask and `30/minute` for document uploads/deletes.
+  `TRUSTED_HOSTS` is left at its `*` default here because Quick Tunnel hostnames rotate (Docker
+  Compose sets `localhost,127.0.0.1,backend`).
 - Documents and embeddings live in the local PostgreSQL database and uploads in
   `backend/data/uploads`; they are not backed up to cloud storage. Re-run `seed_docs.py` on a fresh
   database.
@@ -173,7 +187,7 @@ read-only static showcase with recorded answers and a browser-only file preview:
   runs. The generator re-chunks `sample_docs/` at 300/40 tokens with the backend's extractor and
   chunker, verifies every cited quote is verbatim in the exact retrieved chunk, and verifies the
   document list and flagged-chunk counts before writing TypeScript.
-- When the variable is unset, `.github/workflows/pages.yml` runs `npm ci`, typecheck, and the 36
+- When the variable is unset, `.github/workflows/pages.yml` runs `npm ci`, typecheck, and the 38
   frontend tests, then builds with `VITE_DEMO_MODE=true`, `VITE_API_BASE_URL=` (empty), and
   `VITE_BASE_PATH=/campus-rag-assistant/`, copies `dist/index.html` to `dist/404.html`, and deploys
   `frontend/dist` with GitHub Pages Actions (`configure-pages`, `upload-pages-artifact`,
@@ -243,7 +257,9 @@ Notes:
   Without an NVIDIA GPU passthrough, generation runs on CPU and is slow (minutes per answer on
   a laptop). Add a GPU block to the `ollama` service if you have one.
 - `TRUST_PROXY_HEADERS` stays `false` because nginx on localhost is not a trusted client-IP
-  boundary; the backend uses the socket peer address for rate limiting.
+  boundary; the backend uses the socket peer address for rate limiting. Compose sets
+  `TRUSTED_HOSTS=localhost,127.0.0.1,backend` so `Host` headers outside the local stack are
+  rejected.
 - The reranker (`RERANK_ENABLED=true`) is optional and downloads
   `Xenova/ms-marco-MiniLM-L-6-v2` into the `fastembed` cache on first use. It needs ~400 MB RAM.
 

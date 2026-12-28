@@ -32,6 +32,12 @@ class PageText:
     text: str
 
 
+@dataclass(frozen=True)
+class ExtractedDocument:
+    pages: list[PageText]
+    page_count: int
+
+
 def clean_text(raw: str) -> str:
     """Normalize unicode/whitespace, de-hyphenate wrapped lines, and collapse blank lines."""
     text = unicodedata.normalize("NFKC", raw)
@@ -126,11 +132,12 @@ class _HtmlTextExtractor(HTMLParser):
         return "".join(self._parts)
 
 
-def extract_pages(data: bytes, extension: str, max_pages: int) -> list[PageText]:
-    """Extract cleaned text per 1-based page number.
+def extract_document(data: bytes, extension: str, max_pages: int) -> ExtractedDocument:
+    """Extract cleaned text pages plus the document's real page count.
 
-    PDFs preserve their real page numbers. DOCX and text formats have no fixed layout pages,
-    so their content is indexed as page 1.
+    PDFs preserve their real page numbers and report the actual PDF page count, including
+    trailing image-only/blank pages that yield no text. DOCX and text formats have no fixed
+    layout pages, so their content is indexed as page 1.
     """
     if extension in TEXT_EXTENSIONS:
         try:
@@ -145,15 +152,21 @@ def extract_pages(data: bytes, extension: str, max_pages: int) -> list[PageText]
         cleaned = clean_text(text)
         if not cleaned:
             raise ExtractionError(422, "The file contains no readable text.")
-        return [PageText(page_number=1, text=cleaned)]
+        return ExtractedDocument(pages=[PageText(page_number=1, text=cleaned)], page_count=1)
 
     if extension == ".pdf":
-        return _extract_pdf_pages(data, max_pages)
+        pages, page_count = _extract_pdf_pages(data, max_pages)
+        return ExtractedDocument(pages=pages, page_count=page_count)
 
     if extension == ".docx":
-        return _extract_docx_pages(data)
+        return ExtractedDocument(pages=_extract_docx_pages(data), page_count=1)
 
     raise ExtractionError(415, "Unsupported file type.")
+
+
+def extract_pages(data: bytes, extension: str, max_pages: int) -> list[PageText]:
+    """Extract cleaned text per 1-based page number (text-bearing pages only)."""
+    return extract_document(data, extension, max_pages).pages
 
 
 def _docx_paragraph_text(paragraph: Paragraph) -> str:
@@ -210,7 +223,7 @@ def _extract_docx_pages(data: bytes) -> list[PageText]:
     return [PageText(page_number=1, text=cleaned)]
 
 
-def _extract_pdf_pages(data: bytes, max_pages: int) -> list[PageText]:
+def _extract_pdf_pages(data: bytes, max_pages: int) -> tuple[list[PageText], int]:
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
     except Exception as exc:  # PyMuPDF raises several exception types for malformed files
@@ -219,11 +232,12 @@ def _extract_pdf_pages(data: bytes, max_pages: int) -> list[PageText]:
     try:
         if doc.needs_pass:
             raise ExtractionError(400, "Password-protected PDFs are not supported.")
-        if doc.page_count == 0:
+        page_count = doc.page_count
+        if page_count == 0:
             raise ExtractionError(422, "The PDF has no pages.")
-        if doc.page_count > max_pages:
+        if page_count > max_pages:
             raise ExtractionError(
-                413, f"PDF has {doc.page_count} pages; the limit is {max_pages} pages."
+                413, f"PDF has {page_count} pages; the limit is {max_pages} pages."
             )
         pages: list[PageText] = []
         for index, page in enumerate(doc, start=1):
@@ -234,12 +248,12 @@ def _extract_pdf_pages(data: bytes, max_pages: int) -> list[PageText]:
             cleaned = clean_text(raw or "")
             if cleaned:
                 pages.append(PageText(page_number=index, text=cleaned))
+        if not pages:
+            raise ExtractionError(
+                422,
+                "No extractable text was found. Scanned/image-only PDFs would need OCR, "
+                "which is not supported.",
+            )
+        return pages, page_count
     finally:
         doc.close()
-
-    if not pages:
-        raise ExtractionError(
-            422,
-            "No extractable text was found. Scanned/image-only PDFs would need OCR, which is not supported.",
-        )
-    return pages

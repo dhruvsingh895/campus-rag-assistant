@@ -38,6 +38,7 @@ def test_defaults_match_local_ollama_stack() -> None:
         "rate_limit_feedback": "20/minute",
         "rate_limit_documents": "30/minute",
         "trust_proxy_headers": False,
+        "trusted_hosts": "*",
         "max_upload_mb": 50,
         "gemini_llm_model": "gemini-2.5-flash-lite",
         "gemini_embed_model": "gemini-embedding-001",
@@ -73,6 +74,45 @@ def test_database_url_scheme_is_normalized_for_hosted_postgres() -> None:
 def test_cors_origin_list_splits_and_strips() -> None:
     settings = _settings(cors_origins="http://a.test, http://b.test ,,")
     assert settings.cors_origin_list == ["http://a.test", "http://b.test"]
+
+
+def test_trusted_host_list_splits_and_defaults_to_wildcard() -> None:
+    assert _settings(trusted_hosts=" localhost, 127.0.0.1,backend ").trusted_host_list == [
+        "localhost",
+        "127.0.0.1",
+        "backend",
+    ]
+    assert _settings(trusted_hosts=" , ").trusted_host_list == ["*"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"chunk_size_tokens": 8193}, "CHUNK_SIZE_TOKENS"),
+        ({"top_k": 101}, "TOP_K"),
+        ({"hybrid_candidates": 0}, "HYBRID_CANDIDATES"),
+        ({"hybrid_candidates": 1001}, "HYBRID_CANDIDATES"),
+        ({"rerank_candidates": 0}, "RERANK_CANDIDATES"),
+        ({"rrf_k": 0}, "RRF_K"),
+        ({"max_context_tokens": 200001}, "MAX_CONTEXT_TOKENS"),
+        ({"llm_max_tokens": 0}, "LLM_MAX_TOKENS"),
+        ({"llm_max_tokens": 32769}, "LLM_MAX_TOKENS"),
+        ({"llm_num_ctx": 2048 + 1300}, "LLM_NUM_CTX"),
+        ({"llm_temperature": -0.1}, "LLM_TEMPERATURE"),
+        ({"llm_temperature": 2.1}, "LLM_TEMPERATURE"),
+        ({"llm_seed": -1}, "LLM_SEED"),
+        ({"llm_timeout_seconds": 0}, "LLM_TIMEOUT_SECONDS"),
+        ({"llm_timeout_seconds": 601}, "LLM_TIMEOUT_SECONDS"),
+        ({"embed_timeout_seconds": 0}, "EMBED_TIMEOUT_SECONDS"),
+        ({"max_upload_mb": 0}, "MAX_UPLOAD_MB"),
+        ({"max_upload_mb": 201}, "MAX_UPLOAD_MB"),
+        ({"max_pdf_pages": 0}, "MAX_PDF_PAGES"),
+        ({"max_pdf_pages": 2001}, "MAX_PDF_PAGES"),
+    ],
+)
+def test_settings_reject_out_of_range_values(overrides: dict, message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _settings(**overrides)
 
 
 def test_chunk_overlap_must_be_smaller_than_chunk_size() -> None:

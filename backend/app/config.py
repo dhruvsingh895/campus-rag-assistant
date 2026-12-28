@@ -9,6 +9,10 @@ from typing import Literal
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Reserved for the system prompt, source wrappers and JSON answer shape. Must stay in sync with
+# retrieval._context_budget().
+PROMPT_OVERHEAD_TOKENS = 1300
+
 
 class Settings(BaseSettings):
     """All tunables live here so stages/evaluation can override any value per run."""
@@ -78,14 +82,16 @@ class Settings(BaseSettings):
 
     # Rate limits (slowapi limit strings, per client IP)
     rate_limit_enabled: bool = True
-    # Only enable behind a trusted reverse proxy (e.g. Render) that sets X-Forwarded-For.
+    # Only enable behind a trusted reverse proxy (e.g. Render or Cloudflare Quick Tunnel) that
+    # overwrites/appends the real client address to X-Forwarded-For (or sets CF-Connecting-IP).
     trust_proxy_headers: bool = False
     rate_limit_ask: str = "10/minute"
     rate_limit_feedback: str = "20/minute"
     rate_limit_documents: str = "30/minute"
 
-    # CORS
+    # CORS and host validation. "*" disables the TrustedHostMiddleware host allowlist.
     cors_origins: str = "http://localhost:5173,http://localhost:8080"
+    trusted_hosts: str = "*"
 
     @field_validator("database_url", mode="before")
     @classmethod
@@ -105,16 +111,50 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
+    @property
+    def trusted_host_list(self) -> list[str]:
+        hosts = [host.strip() for host in self.trusted_hosts.split(",") if host.strip()]
+        return hosts or ["*"]
+
     @model_validator(mode="after")
     def _validate_consistency(self) -> Settings:
         if self.chunk_overlap_tokens < 0:
             raise ValueError("CHUNK_OVERLAP_TOKENS must be >= 0")
         if self.chunk_size_tokens <= self.chunk_overlap_tokens:
             raise ValueError("CHUNK_SIZE_TOKENS must be greater than CHUNK_OVERLAP_TOKENS")
-        if self.top_k < 1:
-            raise ValueError("TOP_K must be >= 1")
-        if self.max_context_tokens < 1:
-            raise ValueError("MAX_CONTEXT_TOKENS must be >= 1")
+        if self.chunk_size_tokens > 8192:
+            raise ValueError("CHUNK_SIZE_TOKENS must be <= 8192")
+        if not 1 <= self.top_k <= 100:
+            raise ValueError("TOP_K must be between 1 and 100")
+        if not 1 <= self.hybrid_candidates <= 1000:
+            raise ValueError("HYBRID_CANDIDATES must be between 1 and 1000")
+        if not 1 <= self.rerank_candidates <= 1000:
+            raise ValueError("RERANK_CANDIDATES must be between 1 and 1000")
+        if not 1 <= self.rrf_k <= 10000:
+            raise ValueError("RRF_K must be between 1 and 10000")
+        if not 1 <= self.max_context_tokens <= 200000:
+            raise ValueError("MAX_CONTEXT_TOKENS must be between 1 and 200000")
+        if not 1 <= self.llm_max_tokens <= 32768:
+            raise ValueError("LLM_MAX_TOKENS must be between 1 and 32768")
+        if not 1 <= self.llm_num_ctx <= 2000000:
+            raise ValueError("LLM_NUM_CTX must be between 1 and 2000000")
+        if self.llm_num_ctx <= self.llm_max_tokens + PROMPT_OVERHEAD_TOKENS:
+            raise ValueError(
+                "LLM_NUM_CTX must be greater than LLM_MAX_TOKENS + prompt overhead "
+                f"({PROMPT_OVERHEAD_TOKENS} tokens)"
+            )
+        if not 0.0 <= self.llm_temperature <= 2.0:
+            raise ValueError("LLM_TEMPERATURE must be between 0 and 2")
+        if self.llm_seed < 0:
+            raise ValueError("LLM_SEED must be >= 0")
+        if not 0 < self.llm_timeout_seconds <= 600:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be > 0 and <= 600")
+        if not 0 < self.embed_timeout_seconds <= 600:
+            raise ValueError("EMBED_TIMEOUT_SECONDS must be > 0 and <= 600")
+        if not 1 <= self.max_upload_mb <= 200:
+            raise ValueError("MAX_UPLOAD_MB must be between 1 and 200")
+        if not 1 <= self.max_pdf_pages <= 2000:
+            raise ValueError("MAX_PDF_PAGES must be between 1 and 2000")
         if self.embedding_dim != 768:
             raise ValueError("EMBEDDING_DIM must be 768 (the database column is vector(768))")
         return self

@@ -47,7 +47,7 @@ def main() -> int:
     from app.chunking import chunk_pages
     from app.config import get_settings
     from app.db import SessionLocal
-    from app.extraction import extract_pages
+    from app.extraction import extract_document
     from app.ingestion import reindex_document
     from app.models import Document
 
@@ -90,11 +90,11 @@ def main() -> int:
                             Path(document.storage_path).suffix.lower()
                             or Path(document.filename).suffix.lower()
                         )
-                        pages = extract_pages(
+                        extracted = extract_document(
                             stored_file.read_bytes(), stored_extension, settings.max_pdf_pages
                         )
                         drafts = chunk_pages(
-                            pages,
+                            extracted.pages,
                             settings.chunk_size_tokens,
                             settings.chunk_overlap_tokens,
                         )
@@ -102,7 +102,8 @@ def main() -> int:
                         flagged = sum(1 for draft in drafts if draft.flagged)
                         print(
                             f"DRY  {document.filename}: {document.chunk_count} -> {len(drafts)} "
-                            f"chunks, {len(pages)} pages, {tokens} tokens, {flagged} flagged"
+                            f"chunks, {extracted.page_count} pages, {tokens} tokens, "
+                            f"{flagged} flagged"
                         )
                     else:
                         assert provider is not None

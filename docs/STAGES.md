@@ -109,8 +109,9 @@ limits.
   sanitized filenames, ignore client
   `Content-Type`; SHA-256 duplicates → 409.
 - Rate limits via slowapi per client IP for `/api/ask`, `/api/feedback`, and `/api/documents`
-  upload/delete routes; `TRUST_PROXY_HEADERS=false` by default, only reads the rightmost
-  `X-Forwarded-For` hop when explicitly enabled.
+  upload/delete routes; `TRUST_PROXY_HEADERS=false` by default. When explicitly enabled behind a
+  trusted proxy, a validated `CF-Connecting-IP` is preferred, then the rightmost valid
+  `X-Forwarded-For` hop, and invalid values are ignored.
 - Prompt-injection defense in depth: sources are XML-escaped untrusted data, system prompt
   forbids following instructions inside documents, output is JSON-schema-constrained, and
   citation verification runs server-side. A heuristic detector flags suspicious chunks
@@ -597,7 +598,7 @@ npm run build
 
 ---
 
-## Addendum 4 - Answer quality: structure-aware chunking, context expansion and stronger prompting
+## Addendum 4 — Answer quality: structure-aware chunking, context expansion and stronger prompting
 
 **Goal.** Improve answer quality for real uploaded documents (long markdown sheets, resumes, lab
 manuals) without weakening grounded-only answers, verbatim citations, or the exact refusal string.
@@ -683,3 +684,72 @@ npm run build
    and how does query-intent-aware context expansion help without changing the citation contract?
 2. Why is it unsafe to auto-repair missing citation markers in a grounded QA system, and how would
    you separate retrying malformed JSON from retrying ungrounded answers?
+
+---
+
+## Addendum 5 — Full-project audit and hardening
+
+**Goal.** Audit the whole repository for inconsistencies, validation gaps, and doc drift and fix
+them without changing the grounded-answer contract, the exact refusal string, or public
+upload/delete behavior.
+
+**Implementation.**
+- `backend/app/config.py`: broader bounds validation for chunking, retrieval/rerank, context and
+  LLM token budgets, temperature/seed, timeouts, upload size and PDF page limits; requires
+  `LLM_NUM_CTX > LLM_MAX_TOKENS + PROMPT_OVERHEAD_TOKENS` (1300, shared with retrieval); adds a
+  `TRUSTED_HOSTS` allowlist (`*` disables it).
+- `backend/app/main.py`: request IDs sanitized to `[A-Za-z0-9._-]{1,64}` (otherwise a 12-hex ID);
+  conditional `TrustedHostMiddleware`; CORS registered outermost so early oversized-upload 413
+  responses still carry CORS headers.
+- `backend/app/rate_limit.py`: when `TRUST_PROXY_HEADERS=true`, prefer a validated
+  `CF-Connecting-IP`, then the rightmost valid `X-Forwarded-For` hop, else the socket peer; invalid
+  values are ignored. Docker Compose forwards the full settings set and sets
+  `TRUSTED_HOSTS=localhost,127.0.0.1,backend`.
+- PDF page counts: `extract_document()` reports the real page count including trailing blank or
+  image-only pages; ingestion, reindexing, and the dry-run script use it.
+- Security/providers: DOCX expanded-size cap is a fixed 50 MB independent of `MAX_UPLOAD_MB`;
+  Ollama and Gemini honor per-call embedding timeouts and the provider factory passes the timeout
+  through to Gemini.
+- Frontend: the Manage tab validates upload size client-side before calling the API (matching the
+  Ask tab), and the browser-only preview counts and skips injection-like heading-only sections.
+- Tooling/docs: CI runs `ruff check app tests ../scripts ../eval`; ruff findings in `eval/` and
+  `scripts/` were fixed; README, deployment guide, `.env.example`, Compose, and test counts were
+  reconciled.
+
+**Verification.**
+- Backend: `ruff check app tests ..\scripts ..\eval` clean; 235 tests passing against real
+  pgvector PostgreSQL; 95% overall coverage (1785 statements, 86 missed). New tests cover config
+  bounds, request-ID sanitization, trusted hosts, early-413 CORS headers, proxy-aware rate limits,
+  trailing blank PDF page counts, DOCX size guard, and provider timeout wiring.
+- Frontend: strict typecheck, 38 tests, and production build pass (new tests cover Manage-tab
+  oversized-file rejection and flagged heading-only sections).
+- Live (28 Dec 2026): backend restarted with the audit changes, `TRUST_PROXY_HEADERS=true`, and the
+  11-document corpus; the tunnel health check and a cited `/api/ask` succeeded; a loopback
+  rate-limit probe with `CF-Connecting-IP` returned 404 for 20 requests then 429 on the 21st, while
+  a different `CF-Connecting-IP` still returned 404, confirming separate per-visitor buckets.
+
+**Trade-offs and limitations.**
+- `CF-Connecting-IP` can be spoofed by anything that can reach the backend directly, so trust is
+  only safe while uvicorn stays bound to loopback behind the tunnel (or behind a proxy you control
+  that overwrites the header).
+- In-memory slowapi buckets remain per-process and reset on restart; a multi-worker or multi-host
+  deployment still needs a shared store.
+- `TRUSTED_HOSTS` is left at `*` for the Quick Tunnel because hostnames rotate; a stable deployment
+  should set the real hostnames.
+
+**Test steps.**
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m ruff check app tests ..\scripts ..\eval
+.\.venv\Scripts\python.exe -m pytest --cov=app --cov-report=term-missing
+cd ..\frontend
+npm run typecheck
+npm test -- --run
+npm run build
+```
+
+**Interview questions.**
+1. Why is preferring `CF-Connecting-IP` over `X-Forwarded-For` safer behind Cloudflare, and what
+   deployment mistake would make trusting either header dangerous?
+2. Why should CORS middleware be the outermost layer if an early middleware rejects oversized
+   uploads before routing?

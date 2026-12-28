@@ -195,6 +195,38 @@ describe('live Ask-tab upload and document scoping', () => {
     ).toHaveLength(0);
   });
 
+  it('rejects oversized files on the Manage tab before uploading', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/health') return jsonResponse(HEALTH);
+      if (url === '/api/documents' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse([EXISTING_DOC]);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText('API online')).toBeTruthy());
+    fireEvent.click(screen.getByRole('tab', { name: 'Manage' }));
+
+    const oversized = new File(['x'], 'huge.pdf', { type: 'application/pdf' });
+    Object.defineProperty(oversized, 'size', { value: 50 * 1024 * 1024 + 1 });
+    fireEvent.change(screen.getByLabelText('Upload a document'), {
+      target: { files: [oversized] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+
+    expect(
+      await screen.findByText('File is too large. The maximum size is 50 MB.'),
+    ).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) => String(url) === '/api/documents' && init?.method === 'POST',
+      ),
+    ).toHaveLength(0);
+  });
+
   it('lets anyone upload and delete from the Manage tab without a key', async () => {
     let deleted = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -19,7 +19,7 @@ ALLOWED_TYPES: dict[str, str] = {
     ".html": "text/html",
     ".htm": "text/html",
 }
-_DOCX_EXPANSION_FLOOR_BYTES = 50 * 1024 * 1024
+_DOCX_MAX_EXPANDED_BYTES = 50 * 1024 * 1024
 _DOCX_MAX_ENTRIES = 5000
 
 
@@ -77,7 +77,7 @@ def validate_upload(filename: str, data: bytes, max_bytes: int) -> ValidatedUplo
         return ValidatedUpload(safe_name, extension, ALLOWED_TYPES[extension], data)
 
     if extension == ".docx":
-        _validate_docx_container(data, max_bytes)
+        _validate_docx_container(data)
         return ValidatedUpload(safe_name, extension, ALLOWED_TYPES[extension], data)
 
     # Plain text: must be valid UTF-8, human-readable text, no NUL/binary content.
@@ -95,7 +95,7 @@ def validate_upload(filename: str, data: bytes, max_bytes: int) -> ValidatedUplo
     return ValidatedUpload(safe_name, extension, ALLOWED_TYPES[extension], data)
 
 
-def _validate_docx_container(data: bytes, max_bytes: int) -> None:
+def _validate_docx_container(data: bytes) -> None:
     """Check the DOCX ZIP structure without decompressing it into memory."""
     if not data.startswith(b"PK\x03\x04"):
         raise UploadError(400, "File does not look like a valid DOCX (missing ZIP header).")
@@ -110,7 +110,7 @@ def _validate_docx_container(data: bytes, max_bytes: int) -> None:
             expanded = sum(info.file_size for info in entries)
     except (zipfile.BadZipFile, OSError) as exc:
         raise UploadError(400, "File does not look like a valid DOCX archive.") from exc
-    if expanded > max(_DOCX_EXPANSION_FLOOR_BYTES, max_bytes * 20):
+    if expanded > _DOCX_MAX_EXPANDED_BYTES:
         raise UploadError(413, "The DOCX expands to too much data and cannot be processed.")
 
 

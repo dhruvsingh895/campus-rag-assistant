@@ -19,14 +19,12 @@ from sqlalchemy.orm import Session
 
 from app.ai.base import AIProvider
 from app.chunking import count_tokens
-from app.config import Settings
+from app.config import PROMPT_OVERHEAD_TOKENS, Settings
 from app.reranker import Reranker
 
 logger = logging.getLogger(__name__)
 
 QueryIntent = Literal["overview", "list", "ordinal", "general"]
-
-_PROMPT_OVERHEAD_TOKENS = 1300
 
 _DENSE_SQL = text(
     """
@@ -277,7 +275,7 @@ def classify_query_intent(question: str) -> QueryIntent:
 
 
 def _context_budget(settings: Settings) -> int:
-    capacity = settings.llm_num_ctx - settings.llm_max_tokens - _PROMPT_OVERHEAD_TOKENS
+    capacity = settings.llm_num_ctx - settings.llm_max_tokens - PROMPT_OVERHEAD_TOKENS
     return max(1, min(settings.max_context_tokens, capacity))
 
 

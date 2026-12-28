@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy.exc import SQLAlchemyError
@@ -28,6 +30,15 @@ from app.security import UploadError
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _safe_request_id(request: Request) -> str:
+    """Accept a bounded, log/header-safe client request id; otherwise generate a new one."""
+    candidate = request.headers.get("x-request-id", "").strip()
+    if candidate and _REQUEST_ID_PATTERN.fullmatch(candidate):
+        return candidate
+    return uuid.uuid4().hex[:12]
 
 
 @asynccontextmanager
@@ -74,20 +85,15 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     limiter.enabled = settings.rate_limit_enabled
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origin_list,
-        allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Request-ID"],
-        expose_headers=["X-Request-ID"],
-    )
+    trusted_hosts = settings.trusted_host_list
+    if trusted_hosts != ["*"]:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
 
     @app.middleware("http")
     async def request_context(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+        request_id = _safe_request_id(request)
         request.state.request_id = request_id
         started = time.perf_counter()
 
@@ -133,6 +139,16 @@ def create_app() -> FastAPI:
             },
         )
         return response
+
+    # Added last so CORS is outermost and also adds headers to early middleware responses (413).
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
+    )
 
     @app.exception_handler(UploadError)
     async def _upload_error(request: Request, exc: UploadError) -> JSONResponse:

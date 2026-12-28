@@ -29,6 +29,8 @@ class OllamaProvider(AIProvider):
         self.llm_model = llm_model
         self.embed_model = embed_model
         self.embedding_dim = embedding_dim
+        self._llm_timeout = llm_timeout_seconds
+        self._embed_timeout = embed_timeout_seconds
         # Thinking models (qwen3, deepseek-r1, ...) otherwise spend the output budget on hidden
         # reasoning. JSON-schema decoding already constrains the visible answer.
         self.disable_thinking = disable_thinking
@@ -72,7 +74,7 @@ class OllamaProvider(AIProvider):
             data = self._post(
                 "/api/embed",
                 {"model": self.embed_model, "input": batch, "truncate": True},
-                timeout=60.0,
+                timeout=self._embed_timeout,
             )
             batch_vectors = data.get("embeddings")
             if not isinstance(batch_vectors, list) or len(batch_vectors) != len(batch):
@@ -117,7 +119,7 @@ class OllamaProvider(AIProvider):
         }
         if self.disable_thinking:
             payload["think"] = False
-        data = self._post("/api/chat", payload, timeout=float(self._client.timeout.read or 120.0))
+        data = self._post("/api/chat", payload, timeout=self._llm_timeout)
         message = data.get("message") or {}
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str) or not content.strip():

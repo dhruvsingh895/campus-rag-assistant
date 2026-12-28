@@ -30,6 +30,7 @@ def _build_chat_provider(settings: Settings) -> AIProvider:
             embed_model=settings.gemini_embed_model,
             embedding_dim=settings.embedding_dim,
             llm_timeout_seconds=settings.llm_timeout_seconds,
+            embed_timeout_seconds=settings.embed_timeout_seconds,
         )
     if settings.ai_provider == "nvidia":
         return NvidiaProvider(

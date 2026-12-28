@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 
 from app.chunking import chunk_pages, chunk_text, count_tokens
-from app.extraction import ExtractionError, PageText, clean_text, extract_pages
+from app.extraction import (
+    ExtractionError,
+    PageText,
+    clean_text,
+    extract_document,
+    extract_pages,
+)
 from tests.conftest import make_docx_bytes, make_pdf_bytes
 
 
@@ -114,6 +120,15 @@ def test_extract_pdf_without_text_is_rejected() -> None:
     with pytest.raises(ExtractionError) as info:
         extract_pages(pdf, ".pdf", max_pages=10)
     assert info.value.status_code == 422
+
+
+def test_extract_document_reports_actual_pdf_page_count_with_trailing_empty_page() -> None:
+    pdf = make_pdf_bytes(["Alpha policy on page one.", ""])
+    extracted = extract_document(pdf, ".pdf", max_pages=10)
+    assert [page.page_number for page in extracted.pages] == [1]
+    assert extracted.page_count == 2
+    # extract_pages keeps its text-bearing page list API.
+    assert [page.page_number for page in extract_pages(pdf, ".pdf", max_pages=10)] == [1]
 
 
 def test_chunks_respect_token_bound_and_overlap() -> None:
